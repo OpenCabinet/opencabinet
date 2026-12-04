@@ -13,6 +13,216 @@ follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **OpenCabinet Review, first pieces** (RFC-0004): a separate program,
+  `opencabinet-review`, with an installer of its own, that opens PDF
+  drawings and marks them up.
+  - **Viewing:** pages drawn with hayro, fit to the window or its width,
+    zoomed with Ctrl and the wheel, moved by dragging; a column of page
+    thumbnails to go to any page. Markups other programs made are drawn
+    from their own appearance, exactly as that program drew them, until
+    they are changed.
+  - **Markups:** cloud, rectangle, ellipse, polygon, arrow, line,
+    polyline, pen, highlight, text box, callout, note and stamp. Each is
+    picked, moved, recolored, made thinner or thicker, filled, given a
+    subject, a status (open, accepted, rejected, completed) and a comment,
+    and deleted, from the page or the markup list. Stamps come in eight
+    wordings and colors, with who stamped and when, and their words can be
+    changed.
+  - **Measuring:** a page is calibrated by drawing along a known
+    dimension or by choosing a common scale (architects', engineers' or
+    metric), for one page or all; lengths, lengths along a path, areas
+    and counts then read to scale, in feet and inches (`12'-6 1/2"`) or
+    millimeters. Other programs' measurements keep their own scale.
+  - **Copy, paste and duplicate** markups, on the same page or another,
+    and zoom to the one selected.
+  - **Find** words on the drawing, page by page, each place highlighted.
+  - **Compare** two drawings: another PDF laid over this one, what only
+    this one has in red, what only the other has in blue.
+  - **Export flattened:** a copy with every markup drawn into the page,
+    to send where it must not be edited.
+  - **Markup list filters** by status and by words in the subject,
+    author or text.
+  - Escape stops a tool and goes back to Select; the tool in use is the
+    one highlighted.
+  - **A window built around the drawing:** menus on top, a rail on the
+    left that opens one panel at a time (pages, bookmarks, find and
+    compare, measure, session), the markup list under the drawing, the tools on
+    the right as icons of our own, and a status bar with pages, zoom and
+    scale.
+  - **The markup list under the drawing:** subject, page, comments,
+    author, date, status and color, sorted by any column's header, with
+    the selected markup's subject, status and text beside it.
+  - **Bookmarks:** the PDF's own bookmarks, the sheet index many sets
+    carry, in a panel; a click shows the sheet.
+  - **Markup summary:** the list as shown, filtered and sorted, written
+    as a PDF report with each markup's color, ready to send.
+  - **My tools:** a markup's style (kind, color, width, fill and
+    subject) saved to draw with again in any drawing.
+  - **Review sessions on the local network:** start one with the PDF
+    open and send the invitation; whoever joins gets the drawing and
+    everyone's markups, and every markup, change and delete reaches
+    everyone within a moment. The connection is encrypted with TLS
+    against the host's own certificate, whose fingerprint the invitation
+    carries, and only who has the invitation's secret gets in. The
+    session panel lists who is in, what each did, and a chat. The
+    invitation carries every address of the host's computer and whoever
+    joins tries them all; the host listens on port 47100 when it is free.
+    The host is told when the Windows firewall or a public network keeps
+    people out, and can let Review through with Windows' own permission
+    prompt; installed for everyone, the installer can add that rule. Not yet: a
+    new host when the host leaves, and sessions across the internet.
+  - **Replies:** each markup carries a conversation. Replies are read
+    from and written to the PDF as standard replies, so other PDF viewers
+    list them under the markup; answering another program's markup leaves
+    it exactly as it was. The list counts them, the CSV has them, and in
+    a session replies given at once by two people are both kept. Who wrote
+    a reply can take it back.
+  - **Grips:** the markup selected shows grips on its corners, ends and
+    points; dragging one reshapes it.
+  - **Several markups at once:** Ctrl+click adds or takes one out, a box
+    dragged with Shift picks those inside it, and Ctrl+A picks every
+    markup on the page. They move together, take a subject, status,
+    color, width or fill together, and are deleted together, each change
+    one step to undo.
+  - **Snap points:** while drawing, measuring or calibrating, the mouse
+    snaps to the drawing's own lines: their ends, middles, crossings, or
+    the nearest point on a line, and to other markups' points. A mark
+    shows what it snaps to, and the status bar names it. F3, the Snap
+    button or the View menu turn it on and off. The lines are read once
+    per page and filed in a grid, so dense sheets answer at once.
+  - **Click, then click:** a line, arrow, length, rectangle, cloud or
+    any other dragged markup can also be placed by a click at each end,
+    and a page calibrated the same way. Shift keeps a line at a multiple
+    of 45° and a box square. A polyline shows its next segment following
+    the mouse.
+  - **One full page:** a mode where the page fits the window and the
+    wheel zooms without Ctrl (Ctrl+wheel then moves the page). Review
+    remembers it, and snapping, for next time.
+  - **Pages:** turn pages a quarter turn either way, move them up or
+    down, put in a blank page or every page of another PDF, delete
+    pages, and extract pages with their markups to a PDF of their own.
+    Ctrl or Shift + click on the thumbnails chooses several. The page
+    tools are in the Pages panel and a Pages menu; markups and page
+    scales go with their page, and Undo takes each change back. Saving
+    still appends one incremental update; pages cannot change during a
+    session.
+  - **Tabs:** several PDFs open at once, each in a tab above the
+    drawing, with its own markups, pages and undo. Open picks several
+    files at a time, a file already open goes to its tab, Ctrl+Tab goes
+    to the next tab and Ctrl+W closes one, asking first if it has
+    changes not saved. The tool, color and line in use follow from tab
+    to tab. File > Open recent lists the last ten files.
+  - **Sheet sets:** a project's drawings kept together in a small
+    `.ocset` file beside them. Opening a set opens each drawing in a tab
+    and lists them in the Set panel, saying which are open, shown or
+    missing; drawings are added and taken out there, and File > Save
+    tabs as sheet set makes one from the open tabs.
+  - **Handing a session over:** the host picks who hosts next in the
+    Session panel. That person's computer starts hosting the copy it
+    has, everyone else moves to it with theirs, and nothing is lost on
+    the way. A host who leaves hands the session to someone still in
+    it.
+  - **Session server:** `opencabinet-review-server` (AGPL-3.0-or-later)
+    holds sessions for people on different networks. It prints a server
+    address (`ocs1:…`); Review starts a session there from the Session
+    panel, and the invitation it gets works like any other. The server
+    keeps its certificate on disk, so its address stays the same.
+  - **Turn the view:** View > Turn view turns every page a quarter turn
+    on screen without changing the file; markups, snapping and
+    measuring turn with it, and the status bar says how far.
+  - **Page labels:** a drawing's own page names, such as A-201, are
+    shown in the status bar and under the thumbnails. Moving pages drops
+    them, since they name pages by their place.
+  - **Stamps of your own:** a stamp's words may hold `{name}` and
+    `{date}`, filled in when it is placed (the date as 11/22/2026 in
+    imperial units, 2026-11-22 in metric). Type new words under the
+    stamp list to add a stamp in the color in use; Review keeps them in
+    stamps.json beside My tools. A new built-in stamp, REVIEWED BY
+    {name} {date}.
+  - **Angle and perimeter:** Angle measures the angle at a corner from
+    three clicks, finished at the third; Perimeter measures the length
+    around a closed shape at the page's scale.
+  - **Quantities:** the Totals panel adds up the measuring markups by
+    subject and kind (lengths and areas at each page's scale, counts
+    counted), says which pages they are on and how many had no scale,
+    and exports them for spreadsheets.
+  - **Links:** clicking a link a drawing already has goes where it
+    says: another page, another drawing (opened in a tab) or a web
+    address (opened in the browser). The Link tool draws a box whose
+    text says where it goes: a page number, a drawing such as
+    A-301.pdf#2, or a web or mail address. It is saved as a standard PDF
+    link, so other viewers follow it too; double-click it to follow it
+    in Review. Other programs' links are followed, not listed or
+    changed.
+  - **Only these:** a switch on the markup list shows on the drawing only
+    the markups the list shows, other programs' included; the rest can
+    not be picked meanwhile. The file does not change.
+  - **Find in every open drawing:** the Find panel lists the open
+    drawings that have the words, with how many times and on how many
+    pages; choosing one shows it at the first match.
+  - **Session server package:** each pull request that touches it builds
+    `opencabinet-review-server` for Linux and Windows, starts it and
+    checks it from outside (a session started on it, joined, a markup
+    crossing it), and keeps it as an artifact with its license, guide
+    and a systemd service for Linux. `--version` says which it is.
+  - **Tool sets:** My tools became named sets of saved tools, in a Tool
+    sets panel on the left. Sets are added, renamed, folded, removed
+    (asking first when they hold tools) and exported or imported as a
+    `.octools` file to share with a team, with the stamps their tools
+    place; a tool moves from one set to another. My tools as it was
+    becomes the first set.
+  - **Stamps of your own, designed:** New stamp or Edit opens a stamp in a
+    tab of its own beside the drawings: its name, up to eight lines each
+    with its size and weight, how they are aligned, a rounded, square or
+    no border, its color and whether it is filled, with a preview drawn
+    exactly as it will be placed. Review's own stamps stay as they are;
+    Copy makes one's own from them. Each stamp is a `.ocstamp` file in a
+    stamps folder, which can be a shared office folder. A placed stamp
+    keeps its design in the PDF and looks the same in other viewers.
+  - **Stamp fields:** `{name}`, `{date}`, `{date:dd/MM/yyyy}`, `{time}`,
+    `{page}`, `{sheet}`, `{file}` are filled in when a stamp is placed;
+    `{ask:Job number}` is answered under the stamp list before placing.
+    A stamp clicked in place takes its own size.
+  - **Faster moving around:** the page is drawn in pieces kept for
+    reuse, so dragging or scrolling a drawing draws only what comes into
+    view, and the pieces missing are drawn together in one pass. Each
+    markup is painted only in its own box, and those out of sight not at
+    all. On a real sheet with 60 markups, in a full-screen window at
+    125 %, a step of dragging went from about 134 ms to 17 ms, and a step
+    of zooming from about 350 ms to 34 ms. The page is drawn apart from the window, a ring
+    around the view drawn ahead, and while pieces are drawn the view
+    drawn last stands in, moved and sized, so moving never waits: on a
+    heavy sheet the slowest frame went from about 300 ms to under 50.
+  - **Sheet links:** the Set panel's Link sheet numbers finds every
+    mention of another sheet's name in every drawing, such as A-301 or
+    4/A-301, and makes it a link to that sheet, as one step to undo;
+    the names come from the PDFs' page labels and the set's sheets, and
+    A-301 is not found in A-3010.
+  - **Every drawing at once:** from the Set panel, open all the set's
+    drawings, stamp every page with the stamp in use, give every page
+    this page's scale, save all, write flattened copies of all to a
+    folder, or write one markup summary of all, with a Sheet column.
+  - **Capture:** the Capture tool, second in the tools, takes a part of a drawing, its lines
+    and words, not a picture, and puts it beside it to move where it is
+    wanted. The Colors tab lists the colors found in that part and
+    changes each, such as black to magenta. It is saved as a stamp
+    drawn from the page's own content, so it stays sharp and looks the
+    same in other viewers. The part being taken shows as a box while
+    dragging; once taken, the markup list opens on its Colors tab.
+    Colors set inside the forms a page draws are found and changed too.
+  - **Markups from the program that made the drawing**, such as the
+    words AutoCAD adds for searching, can be picked but not moved or
+    stretched.
+  - **Undo and redo** of every step, typing included.
+  - **Saving:** one incremental update after the original bytes. Every
+    markup is a standard annotation that other PDF viewers show, and
+    measurements carry a standard scale. Markups other programs made are
+    shown and edited; one left alone is kept exactly as it was, one moved
+    keeps its own look, and keys Review does not know are never dropped.
+  - **Markup list** to CSV with page, type, subject, status, author, date,
+    text, measurement and replies.
+  - Not yet: review sessions, comparing revisions, text search, OCR and
+    sheet sets.
 - **Joinery:** construction standards can join the case with dowels,
   confirmat screws or both (`joinery` rules): the sides to the bottom, the
   top and the stretchers. Dowels stand in a row on the 32 mm grid,

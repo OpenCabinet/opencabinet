@@ -72,6 +72,9 @@ jobs:
           # The 3D view is drawn on the processor (lavapipe, WARP); without
           # an adapter its test fails rather than skips.
           OPENCABINET_REQUIRE_3D: "1"
+          # Session tests run side by side, each host on a free port: on
+          # Windows two can listen on 47100 and a guest reach the wrong one.
+          OPENCABINET_SESSION_PORT: "0"
       # Pictures of the sample kitchen in 3D, to look at.
       - name: Keep the 3D pictures
         if: always()
@@ -101,6 +104,70 @@ jobs:
           for expected in "Elevation — Kitchen - North" "Elevation — Kitchen - East" "Scale 1/2\" = 1'-0\"" "Page 2 of 2" "B30"; do
             grep -qF "$expected" <<< "$text" || { echo "missing: $expected"; exit 1; }
           done
+          # OpenCabinet Review's markups (RFC-0004): the sheets as written,
+          # one incremental update after them, and one annotation per kind
+          # of markup, as an independent reader sees them.
+          count=$(cargo run --locked -q -p opencabinet-review --example marked_pdf -- marked.pdf flat.pdf)
+          qpdf --check marked.pdf
+          test "$(grep -ac '%%EOF' marked.pdf)" -eq 2
+          # qpdf's JSON lists the objects as they are after the update; the
+          # first page's /Annots, an array or a reference to one, holds them.
+          qpdf --json=2 --json-key=pages --json-key=qpdf marked.pdf > marked.json
+          annotations=$(python3 - <<'PY'
+          import json
+          data = json.load(open("marked.json"))
+          objects = data["qpdf"][1]
+          def value(ref):
+              return objects["obj:" + ref]["value"]
+          annots = value(data["pages"][0]["object"]).get("/Annots", [])
+          if isinstance(annots, str):
+              annots = value(annots)
+          print(len(annots))
+          PY
+          )
+          test "$annotations" -eq "$count" || { echo "expected $count annotations, found $annotations"; exit 1; }
+          # The flattened copy: valid, with the markups drawn into the
+          # page and none left as annotations; links stay, still links.
+          qpdf --check flat.pdf
+          qpdf --json=2 --json-key=pages --json-key=qpdf flat.pdf > flat.json
+          left=$(python3 - <<'PY'
+          import json
+          data = json.load(open("flat.json"))
+          objects = data["qpdf"][1]
+          page = objects["obj:" + data["pages"][0]["object"]]["value"]
+          annots = page.get("/Annots", [])
+          if isinstance(annots, str):
+              annots = objects["obj:" + annots]["value"]
+          subtypes = [objects["obj:" + a]["value"].get("/Subtype") if isinstance(a, str) else a.get("/Subtype") for a in annots]
+          print(sum(1 for s in subtypes if s != "/Link"))
+          PY
+          )
+          test "$left" -eq 0 || { echo "expected no annotations, found $left"; exit 1; }
+          # Pages turned, moved, removed and put in, as an update after the
+          # original; and one page extracted to a PDF of its own.
+          cargo run --locked -q -p opencabinet-review --example pages_pdf -- arranged.pdf extracted.pdf
+          qpdf --check arranged.pdf
+          qpdf --check extracted.pdf
+          qpdf --json=2 --json-key=pages --json-key=qpdf arranged.pdf > arranged.json
+          qpdf --json=2 --json-key=pages --json-key=qpdf extracted.pdf > extracted.json
+          python3 - <<'PY'
+          import json
+          def pages(name):
+              data = json.load(open(name))
+              objects = data["qpdf"][1]
+              out = []
+              for page in data["pages"]:
+                  value = objects["obj:" + page["object"]]["value"]
+                  annots = value.get("/Annots", [])
+                  if isinstance(annots, str):
+                      annots = objects["obj:" + annots]["value"]
+                  out.append((value.get("/Rotate", 0), len(annots)))
+              return out
+          arranged = pages("arranged.json")
+          assert arranged == [(90, 1), (0, 0), (0, 0), (0, 0)], arranged
+          extracted = pages("extracted.json")
+          assert extracted == [(90, 1)], extracted
+          PY
       # The parts as DXF, audited by ezdxf (ADR-0015).
       - name: Check the DXF files with ezdxf
         if: runner.os == 'Linux'
