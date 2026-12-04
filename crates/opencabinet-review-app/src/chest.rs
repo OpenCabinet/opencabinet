@@ -268,6 +268,8 @@ pub struct Settings {
     pub snap: bool,
     /// Whether the wheel zooms without Ctrl, the whole page in view.
     pub wheel_zooms: bool,
+    /// Whether the window takes its light look instead of the dark one.
+    pub light: bool,
 }
 
 impl Default for Settings {
@@ -275,6 +277,7 @@ impl Default for Settings {
         Self {
             snap: true,
             wheel_zooms: false,
+            light: false,
         }
     }
 }
@@ -294,6 +297,7 @@ pub fn load_settings(tools: &Path) -> Settings {
     Settings {
         snap: flag("snap", defaults.snap),
         wheel_zooms: flag("wheelZooms", defaults.wheel_zooms),
+        light: flag("light", defaults.light),
     }
 }
 
@@ -303,7 +307,8 @@ pub fn load_settings(tools: &Path) -> Settings {
 /// When the file cannot be written.
 pub fn store_settings(tools: &Path, settings: Settings) -> std::io::Result<()> {
     update_settings(tools, "snap", json!(settings.snap))?;
-    update_settings(tools, "wheelZooms", json!(settings.wheel_zooms))
+    update_settings(tools, "wheelZooms", json!(settings.wheel_zooms))?;
+    update_settings(tools, "light", json!(settings.light))
 }
 
 /// The stamps of the person's own, kept beside the tools at `tools`: their
@@ -536,6 +541,7 @@ mod tests {
         let settings = Settings {
             snap: false,
             wheel_zooms: true,
+            light: true,
         };
         store_settings(&path, settings).unwrap();
         assert_eq!(load_settings(&path), settings);
