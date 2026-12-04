@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 OpenCabinet contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Checks the application crates: formatting, lints, tests on Linux and
-# Windows, and the licenses and sources of every dependency.
+# Checks the application crates: formatting, lints, tests on Linux,
+# Windows and macOS, and the licenses and sources of every dependency.
 
 name: Rust
 
@@ -43,7 +43,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -60,6 +60,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends             libfontconfig1-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libgl1-mesa-dri mesa-vulkan-drivers
+      # The 3D view is drawn on the processor on Linux (lavapipe) and
+      # Windows (WARP); without an adapter its test fails rather than skips.
+      # GitHub's macOS machines have no Metal adapter, so there the 3D tests
+      # skip themselves.
+      - name: Require the 3D view
+        if: runner.os != 'macOS'
+        run: echo "OPENCABINET_REQUIRE_3D=1" >> "$GITHUB_ENV"
       - name: Fetch dependencies
         run: cargo fetch --locked
       - name: Format
@@ -69,9 +76,6 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
         env:
-          # The 3D view is drawn on the processor (lavapipe, WARP); without
-          # an adapter its test fails rather than skips.
-          OPENCABINET_REQUIRE_3D: "1"
           # Session tests run side by side, each host on a free port: on
           # Windows two can listen on 47100 and a guest reach the wrong one.
           OPENCABINET_SESSION_PORT: "0"

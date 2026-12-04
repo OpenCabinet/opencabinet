@@ -261,8 +261,11 @@ it generates to their review state.
 
 ### 11. Spikes before acceptance
 
-Throwaway prototypes in `prototypes/`, deleted when this RFC is
-accepted. Their READMEs hold the measurements.
+Throwaway prototypes, deleted when this RFC was accepted. Their READMEs
+hold the measurements:
+[`prototypes/pdf-render-spike/`](https://github.com/OpenCabinet/opencabinet/tree/d9f6ebccca0890bafcf2033eccc8899eb2639165/prototypes/pdf-render-spike)
+and
+[`prototypes/session-spike/`](https://github.com/OpenCabinet/opencabinet/tree/d9f6ebccca0890bafcf2033eccc8899eb2639165/prototypes/session-spike).
 
 - **Rendering:** open a large drawing with hayro and measure the time to
   the first page and to redraw at a new zoom, on the reference computer
