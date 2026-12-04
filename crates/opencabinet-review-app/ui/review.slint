@@ -1468,12 +1468,18 @@ export component ReviewWindow inherits Window {
                         accessible-role: image;
                         accessible-label: root.page-label;
                     }
+                    // Placed at the view's corner and as large: elements
+                    // without a place are centered in their parent.
                     if root.has-document && !root.comparing: Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
                         accessible-role: image;
                         accessible-label: root.page-label;
-                        PageTiles { tiles: root.page-base; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
-                        PageTiles { tiles: root.page-under; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
-                        PageTiles { tiles: root.page-over; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
+                        PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-base; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
+                        PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-under; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
+                        PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-over; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
                     }
                     for shape in root.shapes: Path {
                         x: shape.x;
