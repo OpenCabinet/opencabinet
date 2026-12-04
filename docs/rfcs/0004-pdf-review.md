@@ -104,8 +104,9 @@ network clause.
 - **Library:** **hayro** (Apache-2.0 OR MIT), a pure Rust PDF renderer by
   the author of krilla, which we already use (ADR-0015). Pure Rust keeps
   the build simple and needs no separate binary. **PDFium** (BSD-3-Clause)
-  is the fallback if the spike in §11 shows hayro too slow or missing
-  features on real drawings; the choice becomes an ADR.
+  is the fallback if real drawings expose gaps hayro cannot fix; the
+  spikes in §11 found no reason to switch. The choice is recorded in an
+  ADR.
 - **Speed on modest computers (ADR-0014):** pages are drawn in tiles on
   background threads, cached at the current zoom, and redrawn sharper
   when the user stops zooming. Each thread keeps its own renderer over
@@ -281,8 +282,19 @@ First results, on a 12-thread computer:
   history. A new host takes over without losing an offline edit. 5,000
   markups save in 31 kB and a newcomer joins in 37 ms.
 
-Still to measure: rendering on two cores, and real drawings with
-compressed content, embedded fonts, images and scans.
+Measured on two cores (2026-12-04, a cloud computer limited with
+`taskset`), on the plain set and on sheets made to look like what CAD
+programs write (dashed lines, arcs, hatches, an embedded TrueType font,
+a picture, compressed streams) and on a scanned sheet stored as a gray
+JPEG:
+
+- **Drawn sheets:** a CAD-like sheet fits the screen in 103 ms and a
+  512 px tile at 400 % takes about 23 ms; every feature draws correctly.
+- **Scans:** a 36" × 24" scan fits the screen in 0.11 s at 200 dpi and
+  0.23 s at 300 dpi, but a tile at 400 % costs as much (0.19 s and
+  0.57 s), because hayro decodes the whole picture on every pass. The
+  module must therefore keep a scanned page's decoded picture between
+  passes instead of asking hayro for each tile.
 
 ## Drawbacks
 
@@ -322,11 +334,15 @@ viewed and edited, losing only what a program keeps in private keys.
 
 ## Unresolved questions
 
-Before acceptance:
+Settled before acceptance:
 
-- hayro or PDFium: hayro so far, pending two cores and real drawings.
-- Automerge or Yrs: Automerge so far; Yrs only if a larger test shows
-  Automerge too slow.
+- hayro or PDFium: **hayro**. It is fast enough on two cores and draws
+  every feature measured; the one slow case, scans, is solved in the
+  module by keeping decoded pictures. PDFium stays the fallback if real
+  drawings expose gaps hayro cannot fix.
+- Automerge or Yrs: **Automerge**. 5,000 markups save in 31 kB and a
+  newcomer joins in 37 ms, and its history gives the activity log
+  directly; Yrs only if real sessions show Automerge too slow.
 
 During implementation:
 
