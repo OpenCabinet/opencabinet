@@ -21,6 +21,15 @@ follow [Semantic Versioning](https://semver.org/).
     thumbnails to go to any page. Markups other programs made are drawn
     from their own appearance, exactly as that program drew them, until
     they are changed.
+  - **Moving and zooming without waiting:** the page is kept drawn in
+    pieces at every zoom seen, within 192 MB, so going back to a zoom
+    draws nothing. While the zoom changes, the pieces at hand are
+    stretched by the screen; once it rests, the missing ones are drawn
+    sharp, on threads of their own that skip what has gone out of view. A
+    small picture of the whole page lies underneath, so no part of it
+    shows empty, and the pages before and after get theirs while the view
+    rests. Dragging and the wheel bring only the page up to date, not the
+    whole window.
   - **Markups:** cloud, rectangle, ellipse, polygon, arrow, line,
     polyline, pen, highlight, text box, callout, note and stamp. Each is
     picked, moved, recolored, made thinner or thicker, filled, given a

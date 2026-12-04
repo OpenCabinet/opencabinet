@@ -11,7 +11,101 @@
 pub mod chest;
 pub mod dialogs;
 pub mod icons;
+mod tiles;
 pub mod viewer;
+
+/// Counters the `pan_probe` example reads; not part of the program.
+#[doc(hidden)]
+pub mod probe {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+    /// Times the page was drawn by hayro, and pixels drawn.
+    pub static RENDERS: AtomicU64 = AtomicU64::new(0);
+    pub static PIXELS: AtomicU64 = AtomicU64::new(0);
+    /// Whether the view shows the page sharp, at its own zoom, whole.
+    pub static SHARP: AtomicBool = AtomicBool::new(false);
+    /// Thousandths of the view left empty, gray, in the last frame, when
+    /// measured.
+    pub static EMPTY: AtomicU64 = AtomicU64::new(0);
+    /// Whether to measure what is left empty, which takes time.
+    pub static MEASURE: AtomicBool = AtomicBool::new(false);
+
+    /// The share of the view left empty in the last frame, from 0 to 1.
+    #[must_use]
+    #[expect(clippy::cast_precision_loss, reason = "thousandths")]
+    pub fn empty() -> f64 {
+        EMPTY.load(Ordering::Relaxed) as f64 / 1000.0
+    }
+
+    /// Starts measuring what is left empty.
+    pub fn measure() {
+        MEASURE.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether the page shows sharp.
+    #[must_use]
+    pub fn sharp() -> bool {
+        SHARP.load(Ordering::Relaxed)
+    }
+
+    /// Times drawn, and millions of pixels drawn, since the program started.
+    #[must_use]
+    #[expect(clippy::cast_precision_loss, reason = "a count")]
+    pub fn drawn() -> (u64, f64) {
+        (
+            RENDERS.load(Ordering::Relaxed),
+            PIXELS.load(Ordering::Relaxed) as f64 / 1e6,
+        )
+    }
+
+    /// Measures the share of the view where the page shows nothing yet.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "thousandths"
+    )]
+    pub(crate) fn left_empty(
+        layers: &crate::tiles::Layers,
+        view: opencabinet_pdf::View,
+        page: (f64, f64),
+    ) {
+        let seen = [
+            (view.origin.x / view.zoom).max(0.0),
+            (view.origin.y / view.zoom).max(0.0),
+            ((view.origin.x + f64::from(view.width)) / view.zoom).min(page.0),
+            ((view.origin.y + f64::from(view.height)) / view.zoom).min(page.1),
+        ];
+        let area = |r: [f64; 4]| (r[2] - r[0]).max(0.0) * (r[3] - r[1]).max(0.0);
+        let clip = |r: [f64; 4]| {
+            [
+                r[0].max(seen[0]),
+                r[1].max(seen[1]),
+                r[2].min(seen[2]),
+                r[3].min(seen[3]),
+            ]
+        };
+        let all = area(seen) * view.zoom * view.zoom;
+        let covered = if layers.overview.is_empty() {
+            // Pieces of one level do not overlap; of two, the finer counts.
+            let over: f64 = layers.over.iter().map(|p| area(clip(p.rect))).sum();
+            let under: f64 = layers.under.iter().map(|p| area(clip(p.rect))).sum();
+            (over.max(under)) * view.zoom * view.zoom
+        } else {
+            all
+        };
+        let empty = if all > 0.0 {
+            ((all - covered).max(0.0) / f64::from(view.width * view.height) * 1000.0) as u64
+        } else {
+            0
+        };
+        EMPTY.store(empty, Ordering::Relaxed);
+    }
+
+    pub(crate) fn count(width: u32, height: u32) {
+        RENDERS.fetch_add(1, Ordering::Relaxed);
+        PIXELS.fetch_add(u64::from(width) * u64::from(height), Ordering::Relaxed);
+    }
+}
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -25,6 +119,7 @@ use slint::{
 };
 
 use crate::dialogs::{Dialogs, FileKind, SystemDialogs};
+use crate::tiles::{Placed, TileId, Tiles};
 use crate::viewer::{COLORS, COLUMNS, Follow, Keys, SheetName, TOOLS, Tool, Viewer, WIDTHS};
 use opencabinet_review::sets::{self, SheetSet};
 use opencabinet_review::stamps::{self, Design, Fields};
@@ -542,8 +637,8 @@ mod ui {
 }
 
 pub use ui::{
-    AskInfo, BookmarkInfo, CaptureColor, EditorLine, Label, QuantityInfo, ReplyInfo, ReviewWindow,
-    SavedInfo, Shape, SheetInfo, TabInfo, ToolInfo, ToolSetInfo,
+    AskInfo, BookmarkInfo, CaptureColor, EditorLine, Label, PageTile, QuantityInfo, ReplyInfo,
+    ReviewWindow, SavedInfo, Shape, SheetInfo, TabInfo, ToolInfo, ToolSetInfo,
 };
 
 /// Opens `address`, a web or mail address a link goes to, in the
@@ -677,353 +772,62 @@ struct App {
     timer: slint::Timer,
     /// Bumped whenever another document opens, which may share a view.
     generation: RefCell<usize>,
-    /// Pieces of the page already drawn, so moving it draws only what
-    /// comes into view.
+    /// Pieces of the page already drawn, at every zoom seen, so moving
+    /// and zooming draw only what was not seen before.
     tiles: RefCell<Tiles>,
-    /// Looks for pieces drawn apart while some are being drawn.
+    /// The pieces the window shows, bottom to top.
+    layers: [RefCell<Slots>; 3],
+    /// Looks for pieces drawn apart while some are being drawn, and for
+    /// the zoom to rest.
     tile_timer: slint::Timer,
 }
 
-/// The side of a piece of the page drawn at once, in pixels.
-const TILE: u32 = 256;
-/// The most pieces kept: about 64 MB.
-const MAX_TILES: usize = 256;
-
-/// Which drawing, version, page, zoom and turn pieces belong to.
-type TileKey = (usize, u64, usize, u64, u8);
-
-/// Pieces drawn, by column and row.
-type Drawn = Vec<((i64, i64), opencabinet_pdf::Bitmap)>;
-
-/// Where pieces go to be drawn, and where they come back.
-type Worker = (
-    std::sync::mpsc::Sender<Job>,
-    std::sync::mpsc::Receiver<(TileKey, Drawn)>,
-);
-
-/// Pieces to draw: whose, of what, in which view, and which.
-struct Job {
-    key: TileKey,
-    document: opencabinet_pdf::Document,
-    view: View,
-    pieces: Vec<(i64, i64)>,
+/// Rows of a list of pieces the window shows, each kept for the same
+/// piece while it shows, so the window keeps its picture of it instead of
+/// taking it in again; moving or zooming changes no row.
+struct Slots {
+    model: Rc<VecModel<PageTile>>,
+    ids: Vec<Option<TileId>>,
 }
 
-/// Pieces of a page drawn at one zoom, kept to be used again. Those not
-/// drawn yet are drawn apart from the window, so moving never waits:
-/// meanwhile the view drawn last shows in their place, moved and sized.
-#[derive(Default)]
-struct Tiles {
-    key: Option<TileKey>,
-    /// By column and row, with when each was last used.
-    pieces: std::collections::HashMap<(i64, i64), (opencabinet_pdf::Bitmap, u64)>,
-    clock: u64,
-    /// Where pieces are sent to be drawn and come back, once started.
-    worker: Option<Worker>,
-    /// The drawing shown, for the worker to skip what is no longer
-    /// wanted.
-    current: std::sync::Arc<std::sync::Mutex<Option<TileKey>>>,
-    /// How many sendings are being drawn.
-    pending: usize,
-    /// The pieces sent and not back yet.
-    asked: std::collections::HashSet<(i64, i64)>,
-    /// The view put together last, and of which drawing.
-    last: Option<(View, TileKey, opencabinet_pdf::Bitmap)>,
-    /// Whether pieces are being drawn.
-    waiting: bool,
-}
-
-/// The `pieces` (columns and rows) of `view`, drawn in one pass, since drawing goes through the whole page however little
-/// is drawn; then cut.
-fn draw_pieces(
-    document: &opencabinet_pdf::Document,
-    view: View,
-    pieces: &[(i64, i64)],
-) -> Result<Drawn, opencabinet_pdf::Error> {
-    let Some(&(c0, r0)) = pieces.first() else {
-        return Ok(Vec::new());
-    };
-    let (c0, r0) = pieces
-        .iter()
-        .fold((c0, r0), |(c, r), p| (c.min(p.0), r.min(p.1)));
-    let (c1, r1) = pieces
-        .iter()
-        .fold((c0, r0), |(c, r), p| (c.max(p.0), r.max(p.1)));
-    let (across, down) = (
-        u32::try_from(c1 - c0 + 1).unwrap_or(1),
-        u32::try_from(r1 - r0 + 1).unwrap_or(1),
-    );
-    let side = f64::from(TILE);
-    #[expect(clippy::cast_precision_loss, reason = "tile numbers")]
-    let whole = opencabinet_pdf::render(
-        document,
-        View {
-            origin: opencabinet_pdf::Point::new(c0 as f64 * side, r0 as f64 * side),
-            width: TILE * across,
-            height: TILE * down,
-            ..view
-        },
-    )?;
-    let stride = (TILE * across) as usize * 4;
-    let row = TILE as usize * 4;
-    Ok(pieces
-        .iter()
-        .map(|&at| {
-            let (left, top) = (
-                usize::try_from(at.0 - c0).unwrap_or(0) * row,
-                usize::try_from(at.1 - r0).unwrap_or(0) * TILE as usize,
-            );
-            let mut pixels = Vec::with_capacity(row * TILE as usize);
-            for y in top..top + TILE as usize {
-                let from = y * stride + left;
-                pixels.extend_from_slice(&whole.pixels[from..from + row]);
-            }
-            (
-                at,
-                opencabinet_pdf::Bitmap {
-                    width: TILE,
-                    height: TILE,
-                    pixels,
-                },
-            )
-        })
-        .collect())
-}
-
-/// The pieces, by column and row, that cover `view`, and `around` more on
-/// every side.
-fn pieces_of(view: View, around: i64) -> Vec<(i64, i64)> {
-    let side = f64::from(TILE);
-    #[expect(clippy::cast_possible_truncation, reason = "tile numbers")]
-    let range = |from: f64, length: u32| {
-        let first = (from / side).floor() as i64;
-        let last = ((from + f64::from(length) - 1.0) / side).floor() as i64;
-        first - around..=last + around
-    };
-    let (columns, rows) = (
-        range(view.origin.x, view.width),
-        range(view.origin.y, view.height),
-    );
-    rows.flat_map(|r| columns.clone().map(move |c| (c, r)))
-        .collect()
-}
-
-/// `last`, a view of a page, as it would show in `view` of the same page
-/// at another zoom or place: each pixel taken from the nearest one.
-fn moved_and_sized(last: &(View, opencabinet_pdf::Bitmap), view: View) -> Vec<u8> {
-    let (old, bitmap) = last;
-    let (w, h) = (view.width as usize, view.height as usize);
-    let mut pixels = vec![0u8; w * h * 4];
-    let ratio = old.zoom / view.zoom;
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_precision_loss,
-        clippy::cast_sign_loss,
-        reason = "pixels, checked to be in the bitmap"
-    )]
-    let source = |at: usize, origin: f64, old_origin: f64, size: u32| -> Option<usize> {
-        let v = ((origin + at as f64 + 0.5) * ratio - old_origin).floor();
-        (v >= 0.0 && v < f64::from(size)).then_some(v as usize)
-    };
-    let columns: Vec<Option<usize>> = (0..w)
-        .map(|x| source(x, view.origin.x, old.origin.x, old.width))
-        .collect();
-    let stride = old.width as usize * 4;
-    for y in 0..h {
-        let Some(sy) = source(y, view.origin.y, old.origin.y, old.height) else {
-            continue;
-        };
-        let row = &bitmap.pixels[sy * stride..(sy + 1) * stride];
-        let out = &mut pixels[y * w * 4..(y + 1) * w * 4];
-        for (x, sx) in columns.iter().enumerate() {
-            if let Some(sx) = sx {
-                out[x * 4..x * 4 + 4].copy_from_slice(&row[sx * 4..sx * 4 + 4]);
-            }
-        }
-    }
-    pixels
-}
-
-impl Tiles {
-    /// Takes in pieces drawn apart; whether any came for the drawing shown.
-    fn take_drawn(&mut self) -> bool {
-        let Some((_, done)) = &self.worker else {
-            return false;
-        };
-        let mut came = false;
-        while let Ok((key, drawn)) = done.try_recv() {
-            self.pending = self.pending.saturating_sub(1);
-            if Some(key) == self.key {
-                for (at, bitmap) in drawn {
-                    self.asked.remove(&at);
-                    self.pieces.insert(at, (bitmap, self.clock));
-                }
-                came = true;
-            }
-        }
-        self.waiting = self.pending > 0;
-        came
-    }
-
-    /// Sends pieces to be drawn apart, starting the worker the first time.
-    fn send(&mut self, job: Job) {
-        let current = std::sync::Arc::clone(&self.current);
-        let (jobs, _) = self.worker.get_or_insert_with(|| {
-            let (jobs, inbox) = std::sync::mpsc::channel::<Job>();
-            let (outbox, done) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                for job in inbox {
-                    // No longer shown: skipped, but answered.
-                    let wanted = current.lock().is_ok_and(|c| *c == Some(job.key));
-                    let drawn = if wanted {
-                        draw_pieces(&job.document, job.view, &job.pieces).unwrap_or_default()
-                    } else {
-                        Vec::new()
-                    };
-                    if outbox.send((job.key, drawn)).is_err() {
-                        break;
-                    }
-                }
-            });
-            (jobs, done)
-        });
-        let pieces = job.pieces.clone();
-        if jobs.send(job).is_ok() {
-            self.asked.extend(pieces);
-            self.pending += 1;
-            self.waiting = true;
+impl Slots {
+    fn new() -> Self {
+        Self {
+            model: Rc::new(VecModel::default()),
+            ids: Vec::new(),
         }
     }
 
-    /// `view` of `document`, made of pieces drawn now or before; `which`
-    /// says which drawing and version it is. Pieces missing are drawn
-    /// apart, then a ring around the view, and meanwhile the view shown
-    /// last stands in for them. Only a page not shown before is drawn at
-    /// once.
-    fn view(
-        &mut self,
-        document: &opencabinet_pdf::Document,
-        view: View,
-        (generation, version): (usize, u64),
-    ) -> Result<opencabinet_pdf::Bitmap, opencabinet_pdf::Error> {
-        let key = (
-            generation,
-            version,
-            view.page,
-            view.zoom.to_bits(),
-            view.turn,
-        );
-        if self.key != Some(key) {
-            self.pieces.clear();
-            self.asked.clear();
-            self.key = Some(key);
-            if let Ok(mut current) = self.current.lock() {
-                *current = Some(key);
+    #[expect(clippy::cast_possible_truncation, reason = "points on a page")]
+    fn show(&mut self, placed: &[Placed]) {
+        let wanted: std::collections::HashSet<TileId> = placed.iter().map(|p| p.id).collect();
+        for (row, slot) in self.ids.iter_mut().enumerate() {
+            if slot.is_some_and(|id| !wanted.contains(&id)) {
+                *slot = None;
+                self.model.set_row_data(row, PageTile::default());
             }
         }
-        self.clock += 1;
-        self.take_drawn();
-        let wanted = pieces_of(view, 0);
-        let missing: Vec<(i64, i64)> = wanted
-            .iter()
-            .copied()
-            .filter(|at| !self.pieces.contains_key(at))
-            .collect();
-        // The view shown last stands in while the same page is drawn.
-        let stand_in = self
-            .last
-            .as_ref()
-            .filter(|(_, k, _)| k.0 == key.0 && k.2 == key.2 && k.4 == key.4)
-            .map(|(v, _, b)| (*v, b.clone()));
-        if !missing.is_empty() && stand_in.is_none() {
-            for (at, bitmap) in draw_pieces(document, view, &missing)? {
-                self.pieces.insert(at, (bitmap, self.clock));
-            }
-        } else {
-            let ask: Vec<(i64, i64)> = missing
-                .iter()
-                .copied()
-                .filter(|at| !self.asked.contains(at))
-                .collect();
-            if !ask.is_empty() {
-                self.send(Job {
-                    key,
-                    document: document.clone(),
-                    view,
-                    pieces: ask,
-                });
-            }
-        }
-        if self.pending == 0 {
-            // A ring around the view too, so moving finds it drawn.
-            let around: Vec<(i64, i64)> = pieces_of(view, 1)
-                .into_iter()
-                .filter(|at| !self.pieces.contains_key(at) && !self.asked.contains(at))
-                .collect();
-            if !around.is_empty() {
-                self.send(Job {
-                    key,
-                    document: document.clone(),
-                    view,
-                    pieces: around,
-                });
-            }
-        }
-        let still_missing = wanted.iter().any(|at| !self.pieces.contains_key(at));
-        let start = match stand_in {
-            Some(last) if still_missing => moved_and_sized(&last, view),
-            _ => vec![0u8; view.width as usize * view.height as usize * 4],
-        };
-        let bitmap = self.put_together(view, &wanted, start);
-        self.last = Some((view, key, bitmap.clone()));
-        Ok(bitmap)
-    }
-
-    /// The pieces `wanted` of `view` put together over `pixels`.
-    fn put_together(
-        &mut self,
-        view: View,
-        wanted: &[(i64, i64)],
-        mut pixels: Vec<u8>,
-    ) -> opencabinet_pdf::Bitmap {
-        #[expect(clippy::cast_possible_truncation, reason = "pixels")]
-        let (ox, oy) = (view.origin.x.round() as i64, view.origin.y.round() as i64);
-        let tile = i64::from(TILE);
-        for at in wanted {
-            let Some((bitmap, used)) = self.pieces.get_mut(at) else {
-                continue;
+        let shown: std::collections::HashSet<TileId> = self.ids.iter().flatten().copied().collect();
+        for p in placed.iter().filter(|p| !shown.contains(&p.id)) {
+            let tile = PageTile {
+                image: p.image.clone(),
+                left: p.rect[0] as f32,
+                top: p.rect[1] as f32,
+                right: p.rect[2] as f32,
+                bottom: p.rect[3] as f32,
+                shown: true,
             };
-            *used = self.clock;
-            let (tx, ty) = (at.0 * tile, at.1 * tile);
-            let x0 = tx.max(ox);
-            let x1 = (tx + tile).min(ox + i64::from(view.width));
-            if x1 <= x0 {
-                continue;
-            }
-            let bytes = usize::try_from(x1 - x0).unwrap_or(0) * 4;
-            for y in ty.max(oy)..(ty + tile).min(oy + i64::from(view.height)) {
-                let from = usize::try_from(((y - ty) * tile + (x0 - tx)) * 4).unwrap_or(0);
-                let to = usize::try_from(((y - oy) * i64::from(view.width) + (x0 - ox)) * 4)
-                    .unwrap_or(0);
-                pixels[to..to + bytes].copy_from_slice(&bitmap.pixels[from..from + bytes]);
+            if let Some(row) = self.ids.iter().position(Option::is_none) {
+                self.ids[row] = Some(p.id);
+                self.model.set_row_data(row, tile);
+            } else {
+                self.ids.push(Some(p.id));
+                self.model.push(tile);
             }
         }
-        // The least used go first.
-        while self.pieces.len() > MAX_TILES.max(wanted.len() * 3) {
-            let Some(oldest) = self
-                .pieces
-                .iter()
-                .min_by_key(|(_, (_, used))| *used)
-                .map(|(k, _)| *k)
-            else {
-                break;
-            };
-            self.pieces.remove(&oldest);
-        }
-        opencabinet_pdf::Bitmap {
-            width: view.width,
-            height: view.height,
-            pixels,
+        while self.ids.last().is_some_and(Option::is_none) {
+            self.ids.pop();
+            self.model.remove(self.ids.len());
         }
     }
 }
@@ -1066,6 +870,11 @@ fn build(
         drawn: RefCell::new(None),
         generation: RefCell::new(0),
         tiles: RefCell::new(Tiles::default()),
+        layers: [
+            RefCell::new(Slots::new()),
+            RefCell::new(Slots::new()),
+            RefCell::new(Slots::new()),
+        ],
         tile_timer: slint::Timer::default(),
         timer: slint::Timer::default(),
     });
@@ -1081,6 +890,7 @@ fn build(
     );
     // Pieces of the page drawn apart come in here, while some are drawn.
     let looking = Rc::downgrade(&app);
+    let was_settling = Cell::new(false);
     app.tile_timer.start(
         slint::TimerMode::Repeated,
         std::time::Duration::from_millis(15),
@@ -1089,13 +899,16 @@ fn build(
                 return;
             };
             let came = app.tiles.borrow_mut().take_drawn();
-            if came {
-                *app.drawn.borrow_mut() = None;
-                if let Some(window) = app.window.upgrade() {
-                    app.refresh_page(&window);
-                }
+            // While the view settles, and once it has, a look shows when
+            // to ask for more.
+            let settling = app.tiles.borrow().settling();
+            if (came || settling || was_settling.replace(settling))
+                && let Some(window) = app.window.upgrade()
+            {
+                app.refresh_page(&window);
             }
-            if !app.tiles.borrow().waiting {
+            let tiles = app.tiles.borrow();
+            if !tiles.waiting() && !tiles.settling() {
                 app.tile_timer.stop();
             }
         },
@@ -1120,6 +933,9 @@ fn build(
     window.set_statuses(strings(&statuses));
     let scales: Vec<SharedString> = Viewer::scale_names().into_iter().map(Into::into).collect();
     window.set_scales(strings(&scales));
+    window.set_page_base(ModelRc::from(Rc::clone(&app.layers[0].borrow().model)));
+    window.set_page_under(ModelRc::from(Rc::clone(&app.layers[1].borrow().model)));
+    window.set_page_over(ModelRc::from(Rc::clone(&app.layers[2].borrow().model)));
     let colors: Vec<Color> = COLORS.iter().map(|&(_, rgb)| color(rgb)).collect();
     window.set_colors(ModelRc::new(VecModel::from(colors)));
     let names: Vec<SharedString> = COLORS.iter().map(|&(name, _)| name.into()).collect();
@@ -1517,6 +1333,11 @@ fn connect(window: &ReviewWindow, app: &Rc<App>) {
             shift,
             ..Keys::default()
         };
+        if a.viewer.borrow().panning() {
+            a.viewer.borrow_mut().pointer_moved(at, keys);
+            a.view_changed();
+            return;
+        }
         if a.viewer.borrow().dragging() {
             a.change(|v| v.pointer_moved(at, keys));
             return;
@@ -1548,7 +1369,15 @@ fn connect(window: &ReviewWindow, app: &Rc<App>) {
         a.change(|v| v.press((f64::from(x), f64::from(y)), button));
     });
     let a = Rc::clone(app);
-    window.on_dragged(move |x, y| a.change(|v| v.drag((f64::from(x), f64::from(y)))));
+    window.on_dragged(move |x, y| {
+        let at = (f64::from(x), f64::from(y));
+        if a.viewer.borrow().panning() {
+            a.viewer.borrow_mut().drag(at);
+            a.view_changed();
+        } else {
+            a.change(|v| v.drag(at));
+        }
+    });
     let a = Rc::clone(app);
     let w = window.as_weak();
     window.on_released(move |x, y| {
@@ -1563,13 +1392,12 @@ fn connect(window: &ReviewWindow, app: &Rc<App>) {
     });
     let a = Rc::clone(app);
     window.on_wheel(move |dx, dy, zoom, x, y| {
-        a.change(|v| {
-            v.wheel(
-                (f64::from(dx), f64::from(dy)),
-                zoom,
-                (f64::from(x), f64::from(y)),
-            );
-        });
+        a.viewer.borrow_mut().wheel(
+            (f64::from(dx), f64::from(dy)),
+            zoom,
+            (f64::from(x), f64::from(y)),
+        );
+        a.view_changed();
     });
     let a = Rc::clone(app);
     window.on_resized(move |w, h| a.change(|v| v.resize(f64::from(w), f64::from(h))));
@@ -2511,7 +2339,8 @@ impl App {
         );
     }
 
-    /// Draws the page again when what is shown of it changed.
+    /// Shows the page as it is now in view: pieces kept, laid where the
+    /// view puts them, and those missing asked for.
     fn refresh_page(&self, window: &ReviewWindow) {
         let scale = f64::from(window.window().scale_factor());
         let mut viewer = self.viewer.borrow_mut();
@@ -2530,37 +2359,77 @@ impl App {
                 return;
             }
         };
-        let key = (view, *self.generation.borrow(), version);
-        if self.drawn.borrow().as_ref() == Some(&key) {
-            return;
-        }
-        let drawn = match compared {
-            Some(other) => render(document, view).and_then(|mine| {
+        if let Some(other) = compared {
+            // Two drawings over each other: drawn whole each time.
+            let key = (view, *self.generation.borrow(), version);
+            if self.drawn.borrow().as_ref() == Some(&key) {
+                return;
+            }
+            let drawn = render(document, view).and_then(|mine| {
                 let page = view.page.min(other.pages().len().saturating_sub(1));
                 let theirs = render(&other, View { page, ..view })?;
                 opencabinet_pdf::overlay(&mine, &theirs)
-            }),
-            None => {
-                self.tiles
-                    .borrow_mut()
-                    .view(document, view, (*self.generation.borrow(), version))
+            });
+            match drawn {
+                Ok(bitmap) => {
+                    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &bitmap.pixels,
+                        bitmap.width,
+                        bitmap.height,
+                    );
+                    window.set_page_image(Image::from_rgba8(buffer));
+                    *self.drawn.borrow_mut() = Some(key);
+                }
+                Err(e) => window.set_status(format!("Cannot draw the page: {e}").into()),
             }
+            return;
+        }
+        *self.drawn.borrow_mut() = None;
+        let Some(page) = document.pages().get(view.page) else {
+            return;
         };
-        match drawn {
-            Ok(bitmap) => {
-                if self.tiles.borrow().waiting && !self.tile_timer.running() {
+        let page = page.turned(view.turn);
+        let layers = self.tiles.borrow_mut().layers(
+            document,
+            view,
+            (page.width, page.height),
+            (*self.generation.borrow(), version),
+        );
+        drop(viewer);
+        #[expect(clippy::cast_possible_truncation, reason = "screen pixels")]
+        {
+            window.set_view_zoom(view.zoom as f32);
+            window.set_view_x(view.origin.x as f32);
+            window.set_view_y(view.origin.y as f32);
+        }
+        match layers {
+            Ok(layers) => {
+                self.layers[0].borrow_mut().show(&layers.overview);
+                self.layers[1].borrow_mut().show(&layers.under);
+                self.layers[2].borrow_mut().show(&layers.over);
+                probe::SHARP.store(layers.sharp, std::sync::atomic::Ordering::Relaxed);
+                if probe::MEASURE.load(std::sync::atomic::Ordering::Relaxed) {
+                    probe::left_empty(&layers, view, (page.width, page.height));
+                }
+                let tiles = self.tiles.borrow();
+                if (tiles.waiting() || tiles.settling()) && !self.tile_timer.running() {
                     self.tile_timer.restart();
                 }
-                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    &bitmap.pixels,
-                    bitmap.width,
-                    bitmap.height,
-                );
-                window.set_page_image(Image::from_rgba8(buffer));
-                *self.drawn.borrow_mut() = Some(key);
             }
             Err(e) => window.set_status(format!("Cannot draw the page: {e}").into()),
         }
+    }
+
+    /// After the view alone moved or zoomed: only the page, what is drawn
+    /// over it and the zoom shown are brought up to date, not the whole
+    /// window.
+    fn view_changed(&self) {
+        let Some(window) = self.window.upgrade() else {
+            return;
+        };
+        self.refresh_page(&window);
+        self.refresh_overlay();
+        window.set_zoom_label(self.viewer.borrow().zoom_label().into());
     }
 
     /// Draws the markups again.

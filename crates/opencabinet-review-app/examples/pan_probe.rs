@@ -56,6 +56,7 @@ fn main() {
         },
         std::path::PathBuf::from,
     );
+    opencabinet_review_app::probe::measure();
     let review = opencabinet_review_app::create_apart(&[pdf]).unwrap();
     review.show().unwrap();
     // The page's part of the window, in logical pixels, and the screen's
@@ -102,59 +103,77 @@ fn main() {
         slint::platform::software_renderer::PremultipliedRgbaColor::default();
         (pw * ph) as usize
     ];
-    let mut time = |name: &str, frames: u32, mut step: Box<dyn FnMut(u32)>| {
-        let mut painting = std::time::Duration::ZERO;
-        let mut worst = std::time::Duration::ZERO;
-        for i in 0..frames {
-            let frame = Instant::now();
-            // What the window does between frames: pieces drawn apart
-            // come in.
-            slint::platform::update_timers_and_animations();
-            step(i);
-            // And put on the screen, as the window does.
-            let painted = Instant::now();
-            window.draw_if_needed(|renderer| {
-                renderer.render(&mut screen, pw as usize);
-            });
-            painting += painted.elapsed();
-            worst = worst.max(frame.elapsed());
-            // The screen shows about 60 frames a second.
-            std::thread::sleep(
-                std::time::Duration::from_millis(16).saturating_sub(frame.elapsed()),
-            );
-        }
-        let paint = painting.as_secs_f64() * 1000.0 / f64::from(frames);
-        let worst = worst.as_secs_f64() * 1000.0;
-        println!("{name}: {paint:.1} ms painting a frame, the slowest frame {worst:.1} ms");
+    // One frame: what the window does between frames (pieces drawn apart
+    // come in), the step, and painting; how long each took.
+    let mut frame = |step: &mut dyn FnMut()| {
+        let start = Instant::now();
+        slint::platform::update_timers_and_animations();
+        step();
+        let work = start.elapsed();
+        let painted = Instant::now();
+        window.draw_if_needed(|renderer| {
+            renderer.render(&mut screen, pw as usize);
+        });
+        let paint = painted.elapsed();
+        // The screen shows about 60 frames a second.
+        std::thread::sleep(std::time::Duration::from_millis(16).saturating_sub(start.elapsed()));
+        (work, paint)
     };
-    let r = review.clone_strong();
-    time(
-        "drag the page",
-        40,
-        Box::new(move |i| {
-            if i == 0 {
-                r.invoke_pressed(1200.0, 300.0, 2);
-            }
-            // Fast, as when throwing the page across.
-            let x = 1200.0 - f32::from(u16::try_from(i).unwrap()) * 25.0;
-            r.invoke_dragged(x, 300.0);
-        }),
-    );
+    let mut time = |name: &str, frames: u32, step: &mut dyn FnMut(u32)| {
+        let (renders, pixels) = opencabinet_review_app::probe::drawn();
+        let (mut working, mut painting, mut worst) = (0.0, 0.0, 0.0_f64);
+        let (mut sharp, mut empty) = (0, 0.0);
+        for i in 0..frames {
+            let (work, paint) = frame(&mut || step(i));
+            let (work, paint) = (work.as_secs_f64() * 1e3, paint.as_secs_f64() * 1e3);
+            working += work;
+            painting += paint;
+            worst = worst.max(work + paint);
+            sharp += u32::from(opencabinet_review_app::probe::sharp());
+            empty += opencabinet_review_app::probe::empty();
+        }
+        // Then the hand stops: how long until the page is sharp.
+        let rest = Instant::now();
+        while !opencabinet_review_app::probe::sharp() && rest.elapsed().as_secs() < 10 {
+            frame(&mut || {});
+        }
+        let settle = rest.elapsed().as_secs_f64() * 1e3;
+        let (after, drawn) = opencabinet_review_app::probe::drawn();
+        let n = f64::from(frames);
+        println!(
+            "{name}: work {:.1} ms + paint {:.1} ms a frame, slowest {worst:.1} ms; \
+             sharp {:.0} % of frames, {:.1} % left gray, sharp {settle:.0} ms after stopping; \
+             drawn {} times, {:.1} Mpx",
+            working / n,
+            painting / n,
+            f64::from(sharp) * 100.0 / n,
+            empty * 100.0 / n,
+            after - renders,
+            drawn - pixels,
+        );
+    };
+    time("drag the page", 40, &mut |i| {
+        if i == 0 {
+            review.invoke_pressed(1200.0, 300.0, 2);
+        }
+        // Fast, as when throwing the page across.
+        let x = 1200.0 - f32::from(u16::try_from(i).unwrap()) * 25.0;
+        review.invoke_dragged(x, 300.0);
+    });
     review.invoke_released(500.0, 300.0);
-    let r = review.clone_strong();
-    time(
-        "scroll with the wheel",
-        40,
-        Box::new(move |_| r.invoke_wheel(0.0, -30.0, false, 400.0, 200.0)),
-    );
-    let r = review.clone_strong();
-    time(
-        "zoom with the wheel",
-        20,
-        Box::new(move |i| {
-            let dy = if i % 2 == 0 { 60.0 } else { -60.0 };
-            r.invoke_wheel(0.0, dy, true, 400.0, 200.0);
-        }),
-    );
+    time("scroll with the wheel", 40, &mut |_| {
+        review.invoke_wheel(0.0, -30.0, false, 400.0, 200.0);
+    });
+    // Zooming in, notch by notch, then back out to where it was.
+    time("zoom in, 12 notches", 12, &mut |_| {
+        review.invoke_wheel(0.0, 60.0, true, 400.0, 200.0);
+    });
+    time("zoom back out, 12 notches", 12, &mut |_| {
+        review.invoke_wheel(0.0, -60.0, true, 400.0, 200.0);
+    });
+    time("zoom in and out", 20, &mut |i| {
+        let dy = if i % 2 == 0 { 60.0 } else { -60.0 };
+        review.invoke_wheel(0.0, dy, true, 400.0, 200.0);
+    });
     std::fs::remove_dir_all(&dir).ok();
 }
