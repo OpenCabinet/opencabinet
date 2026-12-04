@@ -5,10 +5,12 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # RFC 0004 — PDF review and live review sessions
 
-- **Status:** draft
+- **Status:** accepted
 - **Author(s):** Andrés (@A-newGP)
 - **Created:** 2026-11-21
-- **Comment period ends:** 2026-12-05
+- **Comment period:** announced to end 2026-12-05; closed a day early
+  by the author, with no comments open
+- **Accepted:** 2026-12-04
 - **Discussion:** <https://github.com/OpenCabinet/opencabinet/pull/59>
 
 ## Summary
