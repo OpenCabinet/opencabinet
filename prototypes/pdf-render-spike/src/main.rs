@@ -17,6 +17,8 @@ use hayro::hayro_syntax::Pdf;
 use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
+mod real;
+
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render, render_into};
 
 /// A 36" × 24" sheet, in points.
@@ -125,6 +127,8 @@ fn main() {
     println!("4 sheets fit to screen on 2 threads: {}", ms(started.elapsed()));
 
     markup(&bytes, fit);
+
+    real::run(pages, segments);
 }
 
 /// Saves a red rectangle markup on the first sheet as an incremental update,
@@ -268,6 +272,12 @@ fn sheet_set(pages: usize, segments: usize) -> Vec<u8> {
         stream.extend_from_slice(b"\nendstream");
         objects.push(stream);
     }
+    assemble(&objects)
+}
+
+/// Numbers `objects` from 1, the first being the catalog, and writes them
+/// with a cross-reference table.
+fn assemble(objects: &[Vec<u8>]) -> Vec<u8> {
     let mut pdf = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::new();
     for (i, object) in objects.iter().enumerate() {
