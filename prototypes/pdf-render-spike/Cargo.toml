@@ -13,7 +13,9 @@ publish = false
 [workspace]
 
 [dependencies]
+flate2 = "1"
 hayro = "0.9.0"
+jpeg-encoder = "0.7"
 lopdf = "0.47.0"
 
 [profile.release]
