@@ -1364,6 +1364,8 @@ fn connect(window: &ReviewWindow, app: &Rc<App>) {
     let a = Rc::clone(app);
     window.on_set_wheel_zooms(move |on| a.change(|v| v.set_wheel_zooms(on)));
     let a = Rc::clone(app);
+    window.on_set_light(move |on| a.change(|v| v.set_light(on)));
+    let a = Rc::clone(app);
     window.on_pressed(move |x, y, button| {
         let button = u8::try_from(button).unwrap_or(1);
         a.change(|v| v.press((f64::from(x), f64::from(y)), button));
@@ -2256,6 +2258,7 @@ impl App {
         window.set_snap_label(viewer.snap_label().into());
         window.set_snap_on(viewer.snapping());
         window.set_wheel_zooms(viewer.wheel_zooms());
+        window.set_light_theme(viewer.light());
         window.set_status(viewer.status().into());
         window.set_tool(
             TOOLS

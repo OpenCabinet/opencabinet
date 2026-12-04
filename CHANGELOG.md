@@ -53,11 +53,16 @@ follow [Semantic Versioning](https://semver.org/).
     author or text.
   - Escape stops a tool and goes back to Select; the tool in use is the
     one highlighted.
-  - **A window built around the drawing:** menus on top, a rail on the
-    left that opens one panel at a time (pages, bookmarks, find and
-    compare, measure, session), the markup list under the drawing, the tools on
-    the right as icons of our own, and a status bar with pages, zoom and
-    scale.
+  - **A window built around the drawing, with a look of its own
+    ("Grafito"):** a dark frame so the sheet and the markups stand out,
+    or a light one, chosen from the rail or the View menu and kept. The
+    tools sit in groups on a bar over the drawing (select, mark up,
+    words, measure, link); a rail on the left opens one panel at a time;
+    the markup list runs under the drawing with each status in its
+    color; an inspector on the right shows the markup chosen (subject,
+    status, comment, replies, style) or the tool in use; a status bar
+    has pages, zoom, snapping and scale. Icons are our own, and each
+    button's name shows under the mouse.
   - **The markup list under the drawing:** subject, page, comments,
     author, date, status and color, sorted by any column's header, with
     the selected markup's subject, status and text beside it.

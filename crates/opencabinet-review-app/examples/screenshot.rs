@@ -4,7 +4,8 @@
 //! Draws Review's window into a PNG without a screen, to look at the
 //! layout: `cargo run -p opencabinet-review-app --example screenshot --
 //! out.png [width height]`, with `PANEL` naming the left panel to open
-//! and `REPLIES`, `SNAP`, `PAGES`, `TABS` or `TURN` showing those features.
+//! and `REPLIES`, `SNAP`, `PAGES`, `TABS` or `TURN` showing those features;
+//! `LIGHT` takes the light look and `EMPTY` opens no drawing.
 //! It opens a drawing made for the test, with bookmarks, a few markups,
 //! and the markup list.
 
@@ -43,7 +44,12 @@ fn main() {
     std::fs::write(&pdf, opencabinet_pdf::sample::bookmarked()).unwrap();
     // TABS=1 opens a second drawing, in a tab of its own, puts both in a
     // sheet set and shows the first.
-    let mut paths = vec![pdf.clone()];
+    // EMPTY=1 opens nothing, to show the window as it first opens.
+    let mut paths = if std::env::var("EMPTY").is_ok() {
+        Vec::new()
+    } else {
+        vec![pdf.clone()]
+    };
     if std::env::var("TABS").is_ok() {
         let other = dir.join("A-301 Kitchen elevations.pdf");
         std::fs::write(
@@ -91,6 +97,10 @@ fn main() {
     }
     review.invoke_choose_tool(0);
     show_features(&review);
+    // LIGHT=1 shows the light look.
+    if std::env::var("LIGHT").is_ok() {
+        review.invoke_set_light(true);
+    }
     // The left panel to show: 0 pages, 1 bookmarks, 2 find, 3 measure, 4
     // session, 5 sheet set.
     let panel = std::env::var("PANEL")

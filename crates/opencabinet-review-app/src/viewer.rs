@@ -1860,6 +1860,18 @@ impl Viewer {
             .unwrap_or_default()
     }
 
+    /// Whether the window takes its light look.
+    #[must_use]
+    pub fn light(&self) -> bool {
+        self.settings.light
+    }
+
+    /// The light look or the dark one, and keeps the choice.
+    pub fn set_light(&mut self, on: bool) {
+        self.settings.light = on;
+        self.keep_settings();
+    }
+
     /// Whether the wheel zooms without Ctrl.
     #[must_use]
     pub fn wheel_zooms(&self) -> bool {
