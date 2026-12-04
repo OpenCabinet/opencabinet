@@ -79,12 +79,32 @@ pub fn render(document: &Document, view: View) -> Result<Bitmap, Error> {
 /// # Errors
 /// As [`render`], for any of them.
 pub fn render_many(document: &Document, views: &[View]) -> Result<Vec<Bitmap>, Error> {
+    render_many_on(document, views, DESK)
+}
+
+/// As [`render`], with nothing around the page: the pixels outside it
+/// are left clear, so that pieces of a page laid on the window show the
+/// window's own color there.
+///
+/// # Errors
+/// As [`render`].
+pub fn render_clear(document: &Document, view: View) -> Result<Bitmap, Error> {
+    render_many_on(document, &[view], [0, 0, 0, 0])?
+        .pop()
+        .ok_or(Error::Invalid)
+}
+
+fn render_many_on(
+    document: &Document,
+    views: &[View],
+    desk: [u8; 4],
+) -> Result<Vec<Bitmap>, Error> {
     let pdf = Pdf::new(document.shared_bytes()).map_err(|_| Error::Invalid)?;
     let pages = pdf.pages();
     let cache = RenderCache::new();
     views
         .iter()
-        .map(|&view| draw(document, pages, &cache, view))
+        .map(|&view| draw(document, pages, &cache, view, desk))
         .collect()
 }
 
@@ -93,6 +113,7 @@ fn draw<'a>(
     pages: &'a hayro::hayro_syntax::page::Pages<'a>,
     cache: &RenderCache<'a>,
     view: View,
+    desk: [u8; 4],
 ) -> Result<Bitmap, Error> {
     if view.width == 0
         || view.height == 0
@@ -131,7 +152,7 @@ fn draw<'a>(
     );
     ctx.flush();
     let mut pixmap = Pixmap::new(width, height);
-    let [r, g, b, a] = DESK;
+    let [r, g, b, a] = desk;
     ctx.render_with(
         &mut pixmap,
         &mut Resources::default(),

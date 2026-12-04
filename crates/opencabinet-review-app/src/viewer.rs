@@ -1815,6 +1815,12 @@ impl Viewer {
         self.snaps.as_ref().map(|(_, s)| s)
     }
 
+    /// Whether the page is being dragged around.
+    #[must_use]
+    pub fn panning(&self) -> bool {
+        matches!(self.drag, Some(Drag::Pan { .. }))
+    }
+
     /// Whether a mouse button is held down on the drawing.
     #[must_use]
     pub fn dragging(&self) -> bool {

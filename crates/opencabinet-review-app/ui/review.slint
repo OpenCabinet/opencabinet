@@ -13,6 +13,37 @@ import {
 } from "std-widgets.slint";
 
 // A markup's outline over the page, in the view's pixels.
+// A piece of the page, or the whole of it small: where it lies, in
+// points of the page as seen.
+export struct PageTile {
+    image: image,
+    left: float,
+    top: float,
+    right: float,
+    bottom: float,
+    shown: bool,
+}
+
+// Pieces of the page, laid where the view puts them. Moving or zooming
+// changes only the view, so the screen stretches and moves the pictures it
+// already has.
+component PageTiles {
+    in property <[PageTile]> tiles;
+    in property <float> zoom;
+    in property <float> view-x;
+    in property <float> view-y;
+    for t in root.tiles: Image {
+        // Whole physical pixels, edge to edge with the next piece.
+        x: round(t.left * root.zoom - root.view-x) * 1phx;
+        y: round(t.top * root.zoom - root.view-y) * 1phx;
+        width: (round(t.right * root.zoom - root.view-x) - round(t.left * root.zoom - root.view-x)) * 1phx;
+        height: (round(t.bottom * root.zoom - root.view-y) - round(t.top * root.zoom - root.view-y)) * 1phx;
+        visible: t.shown;
+        source: t.image;
+        image-fit: fill;
+    }
+}
+
 export struct Shape {
     // The box it is drawn in, so only that much is painted.
     x: length,
@@ -236,7 +267,17 @@ component PanelTitle inherits Text {
 export component ReviewWindow inherits Window {
     in property <string> window-title: "OpenCabinet Review";
     in property <bool> has-document;
+    // Two drawings compared, drawn whole.
     in property <image> page-image;
+    // The page in pieces: the overview of the whole page, pieces of another
+    // zoom, and pieces of this one; and the view, in physical pixels per
+    // point and physical pixels from the page's corner.
+    in property <[PageTile]> page-base;
+    in property <[PageTile]> page-under;
+    in property <[PageTile]> page-over;
+    in property <float> view-zoom;
+    in property <float> view-x;
+    in property <float> view-y;
     in property <[Shape]> shapes;
     in property <[Label]> labels;
     in property <[ToolInfo]> tools;
@@ -1419,13 +1460,26 @@ export component ReviewWindow inherits Window {
                     changed width => { root.resized(self.width, self.height); }
                     changed height => { root.resized(self.width, self.height); }
 
-                    if root.has-document: Image {
+                    if root.has-document && root.comparing: Image {
                         width: parent.width;
                         height: parent.height;
                         source: root.page-image;
                         image-fit: fill;
                         accessible-role: image;
                         accessible-label: root.page-label;
+                    }
+                    // Placed at the view's corner and as large: elements
+                    // without a place are centered in their parent.
+                    if root.has-document && !root.comparing: Rectangle {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        accessible-role: image;
+                        accessible-label: root.page-label;
+                        PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-base; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
+                        PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-under; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
+                        PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-over; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
                     }
                     for shape in root.shapes: Path {
                         x: shape.x;

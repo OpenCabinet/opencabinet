@@ -77,8 +77,15 @@ fn a_drawing_is_opened_marked_up_and_saved() {
     assert_eq!(window.get_thumbnails().row_count(), 2);
     assert_eq!(window.get_window_title(), "A-201.pdf — OpenCabinet Review");
     window.invoke_resized(800.0, 600.0);
-    let image = window.get_page_image().size();
-    assert_eq!((image.width, image.height), (800, 600));
+    // The whole page fits in 800 × 600: about 768 × 512 pixels, in pieces
+    // of 256, 3 across and 2 down, all shown.
+    let pieces = window.get_page_over();
+    assert_eq!(pieces.row_count(), 6);
+    assert!(
+        pieces
+            .iter()
+            .all(|p| p.shown && p.image.size().width == 256)
+    );
 
     // A cloud, then a text box with its text.
     window.invoke_choose_tool(tool("Cloud"));

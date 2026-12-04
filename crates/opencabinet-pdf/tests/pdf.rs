@@ -94,6 +94,11 @@ fn a_view_is_drawn_white_on_the_page_and_gray_around_it() {
     let border = bitmap.pixel(400, 109);
     assert!(border[0] < 0xa0, "{border:?}");
     assert!(render(&document, View { page: 1, ..view }).is_err());
+    // Drawn for the window in pieces: clear around the page, the same on it.
+    let clear = opencabinet_pdf::render_clear(&document, view).unwrap();
+    assert_eq!(clear.pixel(50, 50), [0, 0, 0, 0]);
+    assert_eq!(clear.pixel(400, 400), bitmap.pixel(400, 400));
+    assert_eq!(clear.pixel(400, 109), border);
 }
 
 #[test]
