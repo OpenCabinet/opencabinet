@@ -3,7 +3,8 @@
 
 # Prepares a release of OpenCabinet Review when a tag such as
 # review-v1.0.0-beta.1 is pushed: builds and tests Review's Windows
-# installer and its session server for Linux and Windows, and creates a
+# installer, its macOS disk image, their update packages and its session
+# server for Linux and Windows, and creates a
 # *draft* GitHub release with them, their SHA-256 checksums and the
 # version's notes from CHANGELOG.md ("## [Review X.Y.Z]"). Review has a
 # version of its own, apart from OpenCabinet Designer's. A maintainer
@@ -52,6 +53,13 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
+  macos:
+    name: Review for macOS
+    needs: version
+    uses: ./.github/workflows/review-macos.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
   server:
     name: Review server
     needs: version
@@ -61,7 +69,7 @@ jobs:
 
   draft:
     name: Draft release
-    needs: [version, installer, server]
+    needs: [version, installer, macos, server]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

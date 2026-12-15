@@ -58,9 +58,15 @@ steps are the same, with these differences:
    ```
 
 3. **Draft.** The **Review release** workflow checks the tag against both
-   versions and the notes, builds and tests Review's Windows installer,
-   builds and checks the session server for Linux and Windows, and creates
-   a draft release with them, `SHA256SUMS.txt` and the notes. It never
+   versions and the notes, builds and tests Review's Windows installer and
+   macOS disk image (each installed, started and updated to a later test
+   version), builds and checks the session server for Linux and Windows,
+   and creates a draft release with them, the update packages
+   (`*.nupkg`, `releases.review-win.json`, `releases.review-osx.json`,
+   with a delta from the release before), `SHA256SUMS.txt` and the notes. It never
    marks itself as the latest release, which stays the designer's.
 4. **Publish** after installing Review from the draft and opening a
-   drawing with it.
+   drawing with it. Publishing is what sends the update: from then on,
+   every installed copy finds it when it opens. Do not delete or rename
+   the update packages of a published release, which later deltas and
+   updates start from.

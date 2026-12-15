@@ -1,0 +1,171 @@
+# SPDX-FileCopyrightText: 2026 OpenCabinet contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Builds OpenCabinet Review for macOS as one universal program (Apple
+# silicon and Intel) in a disk image, with Velopack's updater, and checks
+# it as a person would use it: copied to Applications, started, and
+# updated to a later version from a folder of packages. Pull requests keep
+# the disk image as a download for 30 days; a release (the version given
+# by the release workflow) also keeps the update packages, which go on the
+# GitHub release beside it. Run it by hand from the Actions tab.
+
+name: Review for macOS
+
+on:
+  pull_request:
+    paths:
+      - crates/opencabinet-model/**
+      - crates/opencabinet-pdf/**
+      - crates/opencabinet-review/**
+      - crates/opencabinet-review-app/**
+      - crates/opencabinet-session/**
+      - Cargo.lock
+      - packaging/macos/**
+      - .github/workflows/review-macos.yml
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: The version being released, which must match Review's Cargo.toml.
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-macos-${{ github.ref }}-${{ inputs.version || 'dev' }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # vpk, Velopack's packer, the same version as the velopack crate in
+  # crates/opencabinet-review-app/Cargo.toml.
+  VPK_VERSION: 1.3.39-g8d2844f
+  # The 50 MB budget for an installer (ADR-0014): this one holds two
+  # programs, one for each kind of Mac.
+  MAX_INSTALLER_BYTES: 52428800
+
+jobs:
+  macos:
+    name: Review for macOS
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # rustup reads rust-toolchain.toml and installs the pinned version.
+      - name: Install toolchain
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build for Apple silicon and Intel
+        run: |
+          cargo build --locked --release -p opencabinet-review-app --target aarch64-apple-darwin
+          cargo build --locked --release -p opencabinet-review-app --target x86_64-apple-darwin
+      # The runner's .NET is not where vpk's launcher looks for it, so
+      # vpk is told where it is.
+      - name: Install vpk
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          echo "DOTNET_ROOT=$(dirname "$(realpath "$(command -v dotnet)")")" >> "$GITHUB_ENV"
+      # A release names its version, which must be Review's own; any other
+      # run builds Review's version as it is.
+      - name: Version
+        env:
+          RELEASE: ${{ inputs.version }}
+        run: |
+          cargo=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/opencabinet-review-app/Cargo.toml | head -1)
+          if [ -n "$RELEASE" ] && [ "$RELEASE" != "$cargo" ]; then
+            echo "releasing $RELEASE, but Review's Cargo.toml says $cargo"; exit 1
+          fi
+          echo "VERSION=$cargo" >> "$GITHUB_ENV"
+      # The packages of the latest published release, so vpk can make a
+      # delta from it; the first release has none.
+      - name: Earlier release
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p target/releases
+          vpk download github --repoUrl "https://github.com/$GITHUB_REPOSITORY" \
+            --channel review-osx --pre --token "$GH_TOKEN" --outputDir target/releases \
+            || echo "No earlier release to make a delta from."
+      - name: Pack
+        run: |
+          dmg=$(packaging/macos/package.sh "$VERSION" | tail -1)
+          size=$(stat -f %z "$dmg")
+          echo "Disk image: $((size / 1024)) KB" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$size" -le "$MAX_INSTALLER_BYTES" ] || { echo "the disk image is over its budget"; exit 1; }
+          ls -l target/releases | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "DMG=$dmg" >> "$GITHUB_ENV"
+      # As a person would: the program copied out of the disk image, then
+      # started. It must keep running.
+      - name: Install and start
+        run: |
+          mount=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$DMG"
+          mkdir -p "$HOME/Applications"
+          ditto "$mount/OpenCabinet Review.app" "$HOME/Applications/OpenCabinet Review.app"
+          hdiutil detach "$mount"
+          app="$HOME/Applications/OpenCabinet Review.app"
+          codesign --verify --deep --strict "$app"
+          lipo -archs "$app/Contents/MacOS/opencabinet-review" | tee -a "$GITHUB_STEP_SUMMARY"
+          "$app/Contents/MacOS/opencabinet-review" &
+          pid=$!
+          sleep 8
+          kill -0 "$pid" || { echo "the program did not keep running"; exit 1; }
+          kill "$pid"
+          echo "APP=$app" >> "$GITHUB_ENV"
+      # The same program packed again as a later version, in a folder of
+      # its own: the copy installed above finds it on opening, downloads
+      # it, and is that version the next time it opens.
+      - name: Update
+        run: |
+          IFS=. read -r major minor patch <<< "${VERSION%%[-+]*}"
+          later="$major.$minor.$((patch + 1))-ci"
+          feed="$RUNNER_TEMP/feed"
+          mkdir -p "$feed"
+          cp target/releases/* "$feed/"
+          vpk pack --channel review-osx --packId OpenCabinetReview --packVersion "$later" \
+            --packDir "target/macos/OpenCabinet Review.app" --mainExe opencabinet-review \
+            --packTitle "OpenCabinet Review" --signAppIdentity - --noInst \
+            --outputDir "$feed"
+          OPENCABINET_REVIEW_FEED="$feed" "$APP/Contents/MacOS/opencabinet-review" &
+          pid=$!
+          sleep 25
+          kill "$pid" || true
+          ls -l "$HOME/Library/Caches/velopack/OpenCabinetReview/packages" || true
+          find "$APP/Contents" -maxdepth 2 | tee -a "$GITHUB_STEP_SUMMARY"
+          "$APP/Contents/MacOS/opencabinet-review" &
+          sleep 25
+          pkill -f "OpenCabinet Review.app/Contents/MacOS/opencabinet-review" || true
+          now=$(cat "$APP/Contents/MacOS/sq.version" | grep -o "<version>[^<]*" | cut -d'>' -f2)
+          echo "Installed $VERSION, now $now" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$now" = "$later" ] || { echo "the program did not update itself to $later"; exit 1; }
+          codesign --verify --deep --strict "$APP"
+      - name: Upload the disk image
+        if: inputs.version == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenCabinet-Review-${{ env.VERSION }}-macos-universal
+          path: ${{ env.DMG }}
+          retention-days: 30
+      # For the release: the disk image and what the updater reads, the
+      # list of packages and the packages themselves.
+      - name: Upload the release files
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenCabinet-Review-${{ env.VERSION }}-macos-universal
+          path: |
+            ${{ env.DMG }}
+            target/releases/*-${{ env.VERSION }}-*.nupkg
+            target/releases/releases.review-osx.json
+            target/releases/assets.review-osx.json
+          retention-days: 7

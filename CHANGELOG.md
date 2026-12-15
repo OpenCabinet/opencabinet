@@ -102,6 +102,15 @@ session and send the invitation; across offices, use a session server (see
 
 ### Added
 
+- **Installers for Windows and macOS** (see `docs/install-review.md`): on
+  Windows, an installer for you alone, without administrator rights, that
+  puts Review under Open with for PDFs; on macOS, a disk image with one
+  program for Apple silicon and Intel Macs, macOS 11 or later.
+- **Updates by themselves:** on opening, Review looks for a newer version
+  on GitHub and downloads only what changed, in the background; it goes
+  in the next time Review opens, or at once with **Restart to update**. A
+  beta receives later betas and final versions. **Help → Check for
+  updates** looks at once, and the check on opening can be turned off.
 - **Viewing:** pages drawn with hayro, fit to the window or its width,
   zoomed with Ctrl and the wheel, moved by dragging; a column of page
   thumbnails to go to any page. Markups other programs made are drawn
@@ -336,8 +345,8 @@ session and send the invitation; across offices, use a session server (see
 
 - Scanned drawings have no text: Find does not see their words (no OCR
   yet), and they take longer to draw sharp than vector drawings.
-- No automatic updates yet: install a new version over the old one; your
-  settings and tools are kept.
+- Open Review on macOS from Applications, not from the disk image, or it
+  cannot update itself.
 - The Windows installer and the macOS app are not signed with a paid
   certificate. Windows warns that it protected your PC: choose **More
   info**, then **Run anyway**, after checking the download against

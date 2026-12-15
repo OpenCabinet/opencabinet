@@ -595,6 +595,10 @@ export component ReviewWindow inherits Window {
     in property <bool> snap-on: true;
     // One full page: the wheel zooms without Ctrl.
     in property <bool> wheel-zooms;
+    // Review looks for a newer version when it opens; the choice is kept.
+    in property <bool> updates-on: true;
+    // The newer version downloaded, waiting for Review to restart.
+    in property <string> update-ready;
     in property <string> status;
     in property <[[StandardListViewItem]]> rows;
     in property <int> selected-row: -1;
@@ -741,6 +745,10 @@ export component ReviewWindow inherits Window {
     callback moved-to(length, length, bool);
     callback set-snap(bool);
     callback set-wheel-zooms(bool);
+    callback set-updates(bool);
+    // Looks for a newer version; asked by the person, or quietly on opening.
+    callback check-updates(bool);
+    callback restart-to-update();
     callback released(length, length);
     callback double-clicked();
     callback wheel(length, length, bool, length, length);
@@ -956,6 +964,15 @@ export component ReviewWindow inherits Window {
             MenuItem { title: "Start a session"; enabled: root.has-document && !root.in-session; activated => { root.panel = 4; root.start-session(); } }
             MenuItem { title: "Join a session…"; enabled: !root.in-session; activated => { root.panel = 4; } }
             MenuItem { title: "Leave the session"; enabled: root.in-session; activated => { root.leave-session(); } }
+        }
+        Menu {
+            title: "Help";
+            MenuItem { title: "Check for updates"; activated => { root.check-updates(true); } }
+            MenuItem {
+                title: root.updates-on ? "Stop looking for updates on opening" : "Look for updates on opening";
+                activated => { root.set-updates(!root.updates-on); }
+            }
+            MenuItem { title: "Restart to update"; enabled: root.update-ready != ""; activated => { root.restart-to-update(); } }
         }
     }
 
@@ -2906,6 +2923,16 @@ export component ReviewWindow inherits Window {
                         overflow: elide;
                         horizontal-stretch: 1;
                         color: Theme.muted;
+                    }
+                    if root.update-ready != "": VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        BarButton {
+                            text: "Restart to update to " + root.update-ready;
+                            label: "Review " + root.update-ready + " is downloaded; restart to use it";
+                            checked: true;
+                            clicked => { root.restart-to-update(); }
+                        }
                     }
                     VerticalLayout {
                         alignment: center;

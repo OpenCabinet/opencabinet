@@ -1872,6 +1872,23 @@ impl Viewer {
         self.keep_settings();
     }
 
+    /// Whether Review looks for updates when it opens.
+    #[must_use]
+    pub fn updates(&self) -> bool {
+        self.settings.updates
+    }
+
+    /// Turns looking for updates on or off, and keeps the choice.
+    pub fn set_updates(&mut self, on: bool) {
+        self.settings.updates = on;
+        self.status = if on {
+            "Review looks for updates each time it opens.".into()
+        } else {
+            "Review no longer looks for updates; Help > Check for updates still does.".into()
+        };
+        self.keep_settings();
+    }
+
     /// Whether the wheel zooms without Ctrl.
     #[must_use]
     pub fn wheel_zooms(&self) -> bool {

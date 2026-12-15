@@ -12,6 +12,7 @@ pub mod chest;
 pub mod dialogs;
 pub mod icons;
 mod tiles;
+pub mod updates;
 pub mod viewer;
 
 /// Counters the `pan_probe` example reads; not part of the program.
@@ -738,7 +739,17 @@ pub fn create(path: Option<&Path>) -> Result<ReviewWindow, slint::PlatformError>
 /// # Errors
 /// When the platform cannot create a window.
 pub fn create_all(paths: &[PathBuf]) -> Result<ReviewWindow, slint::PlatformError> {
-    build(Rc::new(SystemDialogs), paths, chest::default_path())
+    let saved = chest::default_path();
+    let looks = saved
+        .as_deref()
+        .is_none_or(|path| chest::load_settings(path).updates);
+    let window = build(Rc::new(SystemDialogs), paths, saved)?;
+    // The program as the person runs it looks for a newer version on
+    // opening, unless they turned that off; tools and tests never do.
+    if looks {
+        window.invoke_check_updates(false);
+    }
+    Ok(window)
 }
 
 /// As [`create_all`], but without the person's My tools, settings and
@@ -1380,6 +1391,12 @@ fn connect(window: &ReviewWindow, app: &Rc<App>) {
     window.on_set_snap(move |on| a.change(|v| v.set_snap(on)));
     let a = Rc::clone(app);
     window.on_set_wheel_zooms(move |on| a.change(|v| v.set_wheel_zooms(on)));
+    let a = Rc::clone(app);
+    window.on_set_updates(move |on| a.change(|v| v.set_updates(on)));
+    let a = Rc::clone(app);
+    window.on_check_updates(move |asked| a.check_updates(asked));
+    let a = Rc::clone(app);
+    window.on_restart_to_update(move || a.restart_to_update());
     let a = Rc::clone(app);
     window.on_set_light(move |on| a.change(|v| v.set_light(on)));
     let a = Rc::clone(app);
@@ -2038,6 +2055,41 @@ impl App {
         window.set_document_number(i32::try_from(generation).unwrap_or(-1));
     }
 
+    /// Looks for a newer version and downloads it, away from the window;
+    /// the status bar tells what was found, and a Restart button appears
+    /// once one is downloaded. Unless `asked`, only a download is told.
+    fn check_updates(&self, asked: bool) {
+        if asked {
+            self.status("Looking for updates…");
+        }
+        let weak = self.window.clone();
+        std::thread::spawn(move || {
+            let found = updates::fetch();
+            let _ = weak.upgrade_in_event_loop(move |window| {
+                if let updates::Found::Ready(version) = &found {
+                    window.set_update_ready(version.as_str().into());
+                }
+                if let Some(message) = updates::describe(&found, asked) {
+                    window.set_status(message.into());
+                }
+            });
+        });
+    }
+
+    /// Closes Review so the downloaded version takes its place and opens;
+    /// changes not saved are asked about first, as on closing.
+    fn restart_to_update(&self) {
+        if self.any_modified() && !self.dialogs.discard_changes() {
+            return;
+        }
+        match updates::restart_when_closed() {
+            Ok(()) => {
+                let _ = slint::quit_event_loop();
+            }
+            Err(message) => self.status(&format!("Cannot restart to update: {message}")),
+        }
+    }
+
     fn status(&self, message: &str) {
         if let Some(window) = self.window.upgrade() {
             window.set_status(message.into());
@@ -2307,6 +2359,7 @@ impl App {
         window.set_snap_label(viewer.snap_label().into());
         window.set_snap_on(viewer.snapping());
         window.set_wheel_zooms(viewer.wheel_zooms());
+        window.set_updates_on(viewer.updates());
         window.set_light_theme(viewer.light());
         window.set_status(viewer.status().into());
         window.set_tool(

@@ -28,21 +28,23 @@ by the **Release** workflow when a version tag is pushed (see
 
 ## OpenCabinet Review
 
-`opencabinet-review.iss` is the installer of OpenCabinet Review, a program
-of its own (RFC-0004). It installs apart from the designer, in
-`OpenCabinet Review`, and offers Review under **Open with** for PDF files
-without taking over the program that opens them now. The **Review
-installer** workflow builds, installs, starts and uninstalls it like the
-designer's, on pull requests that change Review and by hand:
+Review, a program of its own (RFC-0004), is not installed with Inno Setup
+but with [Velopack](https://velopack.io), which also makes the packages its
+updater downloads (see [`docs/install-review.md`](../../docs/install-review.md)).
+Its installer, made by `vpk pack` in the **Review installer** workflow,
+installs for the current user in `%LOCALAPPDATA%\OpenCabinetReview`
+without administrator rights, and Review itself offers to open PDFs under
+**Open with** when it is installed (`src/updates.rs`). The workflow
+installs it, starts it, updates it to a later version from a folder of
+packages and uninstalls it, on pull requests that change Review and by
+hand:
 
 1. Open **Actions → Review installer → Run workflow** and choose the
    branch.
 2. When the run finishes, download the `OpenCabinet-Review-…-windows-x64`
    artifact from the run's page and unzip it.
 
-Review's test builds are numbered after its own version, such as
-`1.0.0-beta.1+dev.42`; its releases are tagged `review-v…` (see
-`docs/releasing.md`).
+Review's releases are tagged `review-v…` (see `docs/releasing.md`).
 
 ## The SmartScreen warning
 

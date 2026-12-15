@@ -262,6 +262,10 @@ fn update_settings(tools: &Path, key: &str, value: Json) -> std::io::Result<()> 
 }
 
 /// How the person likes to work, kept between runs.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent on-off preferences, one per menu switch"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Settings {
     /// Whether points snap to the drawing.
@@ -270,6 +274,9 @@ pub struct Settings {
     pub wheel_zooms: bool,
     /// Whether the window takes its light look instead of the dark one.
     pub light: bool,
+    /// Whether Review looks for a newer version when it opens, and
+    /// downloads it (see [`crate::updates`]).
+    pub updates: bool,
 }
 
 impl Default for Settings {
@@ -278,6 +285,7 @@ impl Default for Settings {
             snap: true,
             wheel_zooms: false,
             light: false,
+            updates: true,
         }
     }
 }
@@ -298,6 +306,7 @@ pub fn load_settings(tools: &Path) -> Settings {
         snap: flag("snap", defaults.snap),
         wheel_zooms: flag("wheelZooms", defaults.wheel_zooms),
         light: flag("light", defaults.light),
+        updates: flag("updates", defaults.updates),
     }
 }
 
@@ -308,7 +317,8 @@ pub fn load_settings(tools: &Path) -> Settings {
 pub fn store_settings(tools: &Path, settings: Settings) -> std::io::Result<()> {
     update_settings(tools, "snap", json!(settings.snap))?;
     update_settings(tools, "wheelZooms", json!(settings.wheel_zooms))?;
-    update_settings(tools, "light", json!(settings.light))
+    update_settings(tools, "light", json!(settings.light))?;
+    update_settings(tools, "updates", json!(settings.updates))
 }
 
 /// The stamps of the person's own, kept beside the tools at `tools`: their
@@ -542,6 +552,7 @@ mod tests {
             snap: false,
             wheel_zooms: true,
             light: true,
+            updates: false,
         };
         store_settings(&path, settings).unwrap();
         assert_eq!(load_settings(&path), settings);

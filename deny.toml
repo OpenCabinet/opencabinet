@@ -32,6 +32,12 @@ allow = [
   "BSD-3-Clause",
   "BSL-1.0",
   "CC0-1.0",
+  # webpki-roots: Mozilla's list of web certificate authorities, which
+  # Review's updater (velopack, through ureq) uses to reach GitHub over
+  # HTTPS. CDLA-Permissive-2.0 is a permissive license for data that only
+  # asks to keep its text with the data; it puts no condition on the
+  # program around it, so it is compatible with GPL-3.0-or-later.
+  "CDLA-Permissive-2.0",
   # Slint, the interface toolkit (ADR-0012), is GPL-3.0-only or proprietary;
   # OpenCabinet uses it under the GPL (ADR-0013).
   "GPL-3.0-only",
