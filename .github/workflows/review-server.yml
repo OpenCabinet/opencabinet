@@ -6,7 +6,7 @@
 # session started on it, joined, a markup crossing it), and keeps it as a
 # downloadable artifact with its license, guide and, on Linux, its
 # systemd service. Run it by hand from the Actions tab ("Run workflow").
-# The release workflow calls it with a version: it then packs each build
+# Review's release workflow calls it with a version: it then packs each build
 # as one archive, named for the version, for the draft release.
 
 name: Review server
@@ -36,7 +36,7 @@ permissions:
 
 concurrency:
   # Called from the release, it shares the release's run, not a PR's.
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.version || 'dev' }}
+  group: review-server-${{ github.ref }}-${{ inputs.version || 'dev' }}
   cancel-in-progress: true
 
 defaults:
@@ -83,7 +83,7 @@ jobs:
         env:
           RELEASE: ${{ inputs.version }}
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/opencabinet-review-server/Cargo.toml | head -n 1)
           case "$RUNNER_OS" in
             Windows) target=windows-x64; exe=".exe" ;;
             *) target=linux-x64; exe="" ;;

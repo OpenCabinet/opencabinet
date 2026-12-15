@@ -40,8 +40,9 @@ designer's, on pull requests that change Review and by hand:
 2. When the run finishes, download the `OpenCabinet-Review-…-windows-x64`
    artifact from the run's page and unzip it.
 
-Review has no release yet; its test builds are numbered after its own
-version, such as `0.1.0-alpha.1+dev.42`.
+Review's test builds are numbered after its own version, such as
+`1.0.0-beta.1+dev.42`; its releases are tagged `review-v…` (see
+`docs/releasing.md`).
 
 ## The SmartScreen warning
 

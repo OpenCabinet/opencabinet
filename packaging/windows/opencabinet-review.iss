@@ -3,7 +3,7 @@
 ;
 ; Inno Setup script for the OpenCabinet Review installer, apart from the
 ; designer's (RFC-0004 §1).
-; Build: ISCC /DAppVersion=0.1.0-alpha.1 /DNumericVersion=0.1.0.1 opencabinet-review.iss
+; Build: ISCC /DAppVersion=1.0.0-beta.1 /DNumericVersion=1.0.0.1 opencabinet-review.iss
 ; The executable must already be built: cargo build --release -p opencabinet-review-app
 
 #ifndef AppVersion
