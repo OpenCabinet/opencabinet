@@ -130,7 +130,7 @@ jobs:
           cp target/releases/* "$feed/"
           vpk pack --channel review-osx --packId OpenCabinetReview --packVersion "$later" \
             --packDir "target/macos/OpenCabinet Review.app" --mainExe opencabinet-review \
-            --packTitle "OpenCabinet Review" --signAppIdentity - --noInst --noPortable \
+            --packTitle "OpenCabinet Review" --signAppIdentity - --noInst \
             --outputDir "$feed"
           OPENCABINET_REVIEW_FEED="$feed" "$APP/Contents/MacOS/opencabinet-review" &
           pid=$!

@@ -138,7 +138,7 @@ jobs:
           Copy-Item target\releases\* $feed
           vpk pack --channel review-win --packId OpenCabinetReview --packVersion $later `
             --packDir target\review-win --mainExe opencabinet-review.exe `
-            --packTitle 'OpenCabinet Review' --noPortable --noInst --outputDir $feed
+            --packTitle 'OpenCabinet Review' --noPortable --outputDir $feed
           if ($LASTEXITCODE -ne 0) { throw 'the later version did not pack' }
           $env:OPENCABINET_REVIEW_FEED = $feed
           $app = Start-Process $env:EXE -PassThru
