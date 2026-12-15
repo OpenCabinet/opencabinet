@@ -166,6 +166,17 @@ impl Shared {
         );
     }
 
+    /// Whether the session is being handed over: someone was named to
+    /// host it, and has not started yet.
+    #[must_use]
+    pub fn handing_over(&self) -> bool {
+        self.map(HANDOVER).is_some_and(|map| {
+            self.strings(&map)
+                .get("invite")
+                .is_none_or(String::is_empty)
+        })
+    }
+
     /// Where the session moved when it was last handed over, if it was.
     #[must_use]
     pub fn moved_to(&self) -> Option<String> {
