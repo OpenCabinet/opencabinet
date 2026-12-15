@@ -110,6 +110,16 @@ jobs:
       - name: Checksums and notes
         run: |
           cd release-files
+          # An artifact keeps the folders its files came from (installer/,
+          # releases/): a release holds files only, so they all come up
+          # here, and two of the same name would be an error, not a loss.
+          while IFS= read -r -d '' file; do
+            name=$(basename "$file")
+            [ ! -e "$name" ] || { echo "two release files are called $name"; exit 1; }
+            mv "$file" "$name"
+          done < <(find . -mindepth 2 -type f -print0)
+          find . -mindepth 1 -type d -empty -delete
+          ls -l
           sha256sum -- * > SHA256SUMS.txt
           cat SHA256SUMS.txt
           cd ..
