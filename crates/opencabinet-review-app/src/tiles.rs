@@ -22,7 +22,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use opencabinet_pdf::{Bitmap, Document, Error, Point, View};
+use opencabinet_pdf::{Bitmap, Document, Error, Point, Renderer, View};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::probe;
@@ -36,6 +36,9 @@ const STEPS: f64 = 1024.0;
 const BUDGET: usize = 192 << 20;
 /// The longer side of a page's overview, in pixels.
 const OVERVIEW_SIDE: f64 = 1280.0;
+/// The most jobs a thread draws with what it learned of a PDF before it
+/// starts anew, so that what it keeps of the letters drawn stays small.
+const RUN: usize = 256;
 /// How long the zoom rests before the pieces at it are drawn.
 pub const SETTLE: Duration = Duration::from_millis(120);
 /// How long the view rests before the pages before and after are
@@ -176,10 +179,38 @@ impl Pool {
             let focus = Arc::clone(&focus);
             let outbox = outbox.clone();
             std::thread::spawn(move || {
-                while let Some(job) = next(&queue) {
-                    if outbox.send(work(job, &focus)).is_err() {
-                        break;
-                    }
+                // Jobs of one document, one after another, share what
+                // was learned of its PDF; another document starts anew,
+                // and so does a long run, so what is kept stays small.
+                let mut job = next(&queue);
+                while let Some(first) = job.take() {
+                    let document = first.document.clone();
+                    let mut carried = Some(first);
+                    let read = opencabinet_pdf::with_renderer(&document, |renderer| {
+                        let mut run = 0;
+                        while let Some(job) = carried.take() {
+                            run += 1;
+                            if !job.document.is_same(&document) || run > RUN {
+                                return Some(job);
+                            }
+                            if outbox.send(work(job, &focus, renderer)).is_err() {
+                                return None;
+                            }
+                            carried = next(&queue);
+                        }
+                        None
+                    });
+                    job = if let Ok(next_job) = read {
+                        next_job
+                    } else {
+                        // Unreadable: its job comes back with nothing.
+                        if let Some(job) = carried.take()
+                            && outbox.send(nothing(job)).is_err()
+                        {
+                            break;
+                        }
+                        next(&queue)
+                    };
                 }
             });
         }
@@ -225,8 +256,19 @@ fn next(queue: &Queue) -> Option<Job> {
     }
 }
 
+/// A job given up: nothing drawn.
+fn nothing(job: Job) -> Done {
+    Done {
+        key: job.key,
+        level: job.level,
+        zoom: job.view.zoom,
+        drawn: Vec::new(),
+        asked: job.pieces,
+    }
+}
+
 /// Does what of `job` is still wanted.
-fn work(job: Job, focus: &Mutex<Focus>) -> Done {
+fn work(job: Job, focus: &Mutex<Focus>, renderer: &mut Renderer<'_>) -> Done {
     let focus = focus.lock().map(|f| *f).unwrap_or_default();
     let wanted: Vec<(i64, i64)> = match job.want {
         Want::Keep => job.pieces.clone(),
@@ -247,7 +289,7 @@ fn work(job: Job, focus: &Mutex<Focus>) -> Done {
         key: job.key,
         level: job.level,
         zoom: job.view.zoom,
-        drawn: draw_pieces(&job.document, job.view, &wanted).unwrap_or_default(),
+        drawn: draw_pieces(job.view, &wanted, |v| renderer.render_clear(v)).unwrap_or_default(),
         asked: job.pieces,
     }
 }
@@ -255,7 +297,11 @@ fn work(job: Job, focus: &Mutex<Focus>) -> Done {
 /// The `pieces` (columns and rows) of `view`'s zoom, drawn in one pass,
 /// since drawing goes through the whole page however little is drawn;
 /// then cut.
-fn draw_pieces(document: &Document, view: View, pieces: &[(i64, i64)]) -> Result<Drawn, Error> {
+fn draw_pieces(
+    view: View,
+    pieces: &[(i64, i64)],
+    draw: impl FnOnce(View) -> Result<Bitmap, Error>,
+) -> Result<Drawn, Error> {
     let Some(&first) = pieces.first() else {
         return Ok(Vec::new());
     };
@@ -272,15 +318,12 @@ fn draw_pieces(document: &Document, view: View, pieces: &[(i64, i64)]) -> Result
     let side = f64::from(TILE);
     probe::count(TILE * across, TILE * down);
     #[expect(clippy::cast_precision_loss, reason = "tile numbers")]
-    let whole = opencabinet_pdf::render_clear(
-        document,
-        View {
-            origin: Point::new(c0 as f64 * side, r0 as f64 * side),
-            width: TILE * across,
-            height: TILE * down,
-            ..view
-        },
-    )?;
+    let whole = draw(View {
+        origin: Point::new(c0 as f64 * side, r0 as f64 * side),
+        width: TILE * across,
+        height: TILE * down,
+        ..view
+    })?;
     let stride = (TILE * across) as usize * 4;
     let row = TILE as usize * 4;
     Ok(pieces
@@ -366,6 +409,8 @@ pub struct Tiles {
     since: Instant,
     /// Jobs sent and not back yet.
     pending: usize,
+    /// Which pages show pictures.
+    pictures: HashMap<PageKey, bool>,
 }
 
 impl Default for Tiles {
@@ -381,6 +426,7 @@ impl Default for Tiles {
             moved: Instant::now(),
             prefetched: false,
             pending: 0,
+            pictures: HashMap::new(),
         }
     }
 }
@@ -448,7 +494,9 @@ impl Tiles {
 
     /// Asks for `pieces` at `level`, row by row: drawing costs about as
     /// much as the pixels drawn, so small jobs cost little more, and the
-    /// threads skip sooner what has gone out of view.
+    /// threads skip sooner what has gone out of view. A page with pictures
+    /// goes in one job: each pass decodes its pictures whole, and a
+    /// scanned sheet takes longer to decode than to draw.
     fn ask(
         &mut self,
         document: &Document,
@@ -480,8 +528,14 @@ impl Tiles {
             height: TILE,
             turn: key.turn,
         };
-        for row in rows {
-            let pieces: Vec<(i64, i64)> = pieces.iter().copied().filter(|p| p.1 == row).collect();
+        let jobs: Vec<Vec<(i64, i64)>> = if self.shows_pictures(document, key) {
+            vec![pieces]
+        } else {
+            rows.into_iter()
+                .map(|row| pieces.iter().copied().filter(|p| p.1 == row).collect())
+                .collect()
+        };
+        for pieces in jobs.into_iter().filter(|p| !p.is_empty()) {
             self.send(
                 Job {
                     want,
@@ -494,6 +548,14 @@ impl Tiles {
                 first,
             );
         }
+    }
+
+    /// Whether `key`'s page shows pictures, looked at once per page.
+    fn shows_pictures(&mut self, document: &Document, key: PageKey) -> bool {
+        *self
+            .pictures
+            .entry(key)
+            .or_insert_with(|| opencabinet_pdf::shows_pictures(document, key.page))
     }
 
     /// Asks for the overview of `key`'s page: the whole page, small, in
@@ -536,6 +598,8 @@ impl Tiles {
                 // drawing and version is of no more use.
                 self.kept
                     .retain(|id, _| id.page.generation == generation && id.page.version == version);
+                self.pictures
+                    .retain(|k, _| k.generation == generation && k.version == version);
             }
             self.target = Some((key, level));
             self.since = Instant::now();
@@ -573,7 +637,8 @@ impl Tiles {
         let anything = self.kept.keys().any(|id| id.page == key);
         if !anything {
             // The first view of a page: drawn now, as small as it is.
-            for (at, bitmap) in draw_pieces(document, at_level, &wanted)? {
+            let draw = |v| opencabinet_pdf::render_clear(document, v);
+            for (at, bitmap) in draw_pieces(at_level, &wanted, draw)? {
                 self.kept.insert(
                     id(key, level, at),
                     Kept {
@@ -786,6 +851,25 @@ mod tests {
         assert!(tiles.settling());
         assert!(back.sharp);
         assert!(back.under.is_empty());
+    }
+
+    #[test]
+    fn a_scanned_page_is_drawn_in_one_pass() {
+        let document = Document::open(opencabinet_pdf::sample::scanned(2592.0, 1728.0)).unwrap();
+        let mut tiles = Tiles::default();
+        let near = view(1.0, 400.0, 300.0);
+        tiles
+            .layers(&document, near, (2592.0, 1728.0), (0, 0))
+            .unwrap();
+        // Pieces around the view, over several rows: one job, not one a
+        // row, since each pass decodes the whole picture.
+        let around = pieces_in([300.0, 200.0, 1300.0, 1000.0], 1.0, (2592.0, 1728.0), 0);
+        let before = tiles.pending;
+        let key = tiles.target.unwrap().0;
+        tiles.ask(&document, key, 0, around, Want::InView, false);
+        assert_eq!(tiles.pending - before, 1);
+        let rested = rest(&mut tiles, &document, near);
+        assert!(rested.sharp);
     }
 
     #[test]
