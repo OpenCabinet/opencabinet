@@ -4,8 +4,9 @@
 //! Measures how long moving around a drawing takes, without a screen:
 //! `cargo run --release -p opencabinet-review-app --example pan_probe`.
 //! It opens the drawing given, or a dense 36" × 24" sheet, adds markups
-//! (`OC_MARKUPS`, 60) and times dragging the page, turning the wheel and
-//! zooming, frame by frame, painting the window each time. `OC_PAGE` says
+//! (`OC_MARKUPS`, 60) and times dragging the page, turning the wheel,
+//! zooming and drawing a markup over the others, frame by frame,
+//! painting the window each time. `OC_PAGE` says
 //! how big the page's part of the window is: `1400x800x1.25` is 1400 by
 //! 800 logical pixels on a screen at 125 %.
 
@@ -175,5 +176,17 @@ fn main() {
         let dy = if i % 2 == 0 { 60.0 } else { -60.0 };
         review.invoke_wheel(0.0, dy, true, 400.0, 200.0);
     });
+    // Drawing a markup over the others: each step of the mouse changes
+    // the markup being drawn and what the window shows of it.
+    review.invoke_choose_tool(3);
+    time("draw a box", 30, &mut |i| {
+        let x = 300.0 + f32::from(u16::try_from(i).unwrap()) * 8.0;
+        if i == 0 {
+            review.invoke_pressed(300.0, 150.0, 0);
+        }
+        review.invoke_dragged(x, 150.0 + x / 4.0);
+    });
+    review.invoke_released(540.0, 285.0);
+    review.invoke_choose_tool(0);
     std::fs::remove_dir_all(&dir).ok();
 }

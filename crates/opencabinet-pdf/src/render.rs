@@ -6,8 +6,10 @@
 use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_interpret::{InterpreterSettings, RenderContent};
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::object::{Dict, Name, Stream};
 use hayro::kurbo::{Affine, Rect};
 use hayro::vello_cpu::color::AlphaColor;
+use hayro::vello_cpu::peniko::ImageAlphaType;
 use hayro::vello_cpu::{Pixmap, RasterizerSettings, RenderContext, Resources, TargetInit};
 use hayro::{RenderCache, RenderSettings, render_into};
 
@@ -99,13 +101,95 @@ fn render_many_on(
     views: &[View],
     desk: [u8; 4],
 ) -> Result<Vec<Bitmap>, Error> {
+    with_renderer(document, |renderer| {
+        views
+            .iter()
+            .map(|&view| renderer.draw(view, desk))
+            .collect()
+    })?
+}
+
+/// Draws views of one document, one after another, keeping what it
+/// learned of the PDF between them: the file read, its fonts prepared and
+/// the outlines of the letters drawn. Made by [`with_renderer`].
+pub struct Renderer<'a> {
+    document: &'a Document,
+    pages: &'a hayro::hayro_syntax::page::Pages<'a>,
+    cache: RenderCache<'a>,
+}
+
+impl Renderer<'_> {
+    /// The document it draws.
+    #[must_use]
+    pub fn document(&self) -> &Document {
+        self.document
+    }
+
+    /// As [`render_clear`], keeping what was learned for the next view.
+    ///
+    /// # Errors
+    /// As [`render`].
+    pub fn render_clear(&mut self, view: View) -> Result<Bitmap, Error> {
+        self.draw(view, [0, 0, 0, 0])
+    }
+
+    fn draw(&self, view: View, desk: [u8; 4]) -> Result<Bitmap, Error> {
+        draw(self.document, self.pages, &self.cache, view, desk)
+    }
+}
+
+/// Runs `f` with a [`Renderer`] of `document`, for drawing several views
+/// as they are wanted, such as the pieces of a page while it is looked
+/// at, without reading the PDF again for each.
+///
+/// # Errors
+/// When the document can no longer be read.
+pub fn with_renderer<R>(
+    document: &Document,
+    f: impl FnOnce(&mut Renderer<'_>) -> R,
+) -> Result<R, Error> {
     let pdf = Pdf::new(document.shared_bytes()).map_err(|_| Error::Invalid)?;
-    let pages = pdf.pages();
-    let cache = RenderCache::new();
-    views
-        .iter()
-        .map(|&view| draw(document, pages, &cache, view, desk))
-        .collect()
+    let mut renderer = Renderer {
+        document,
+        pages: pdf.pages(),
+        cache: RenderCache::new(),
+    };
+    Ok(f(&mut renderer))
+}
+
+/// Whether `page` of `document` shows pictures, as a scanned sheet does.
+/// Drawing a picture means decoding all of it each time, however little
+/// of it is drawn, so such a page is best drawn in few, larger passes.
+#[must_use]
+pub fn shows_pictures(document: &Document, page: usize) -> bool {
+    let Ok(pdf) = Pdf::new(document.shared_bytes()) else {
+        return false;
+    };
+    pdf.pages()
+        .get(page)
+        .is_some_and(|p| has_pictures(&p.resources().x_objects, 0))
+}
+
+/// Whether `x_objects`, or the forms among them, hold pictures.
+fn has_pictures(x_objects: &Dict<'_>, depth: u8) -> bool {
+    // Forms inside forms: a few levels are enough, and a loop ends.
+    if depth > 4 {
+        return false;
+    }
+    x_objects.keys().any(|name| {
+        let Some(stream) = x_objects.get::<Stream<'_>>(name.as_ref()) else {
+            return false;
+        };
+        let dict = stream.dict();
+        match dict.get::<Name<'_>>(b"Subtype").as_deref() {
+            Some(b"Image") => true,
+            Some(b"Form") => dict
+                .get::<Dict<'_>>(b"Resources")
+                .and_then(|r| r.get::<Dict<'_>>(b"XObject"))
+                .is_some_and(|inner| has_pictures(&inner, depth + 1)),
+            _ => false,
+        }
+    })
 }
 
 fn draw<'a>(
@@ -161,14 +245,55 @@ fn draw<'a>(
             ..Default::default()
         },
     );
-    let pixels = pixmap
-        .data()
-        .iter()
-        .flat_map(|p| [p.r, p.g, p.b, p.a])
-        .collect();
+    // As drawn, premultiplied, without going through every pixel.
+    let pixels = pixmap.take_rgba8(ImageAlphaType::AlphaPremultiplied);
     Ok(Bitmap {
         width: view.width,
         height: view.height,
         pixels,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scanned() -> Document {
+        Document::open(crate::sample::scanned(100.0, 100.0)).unwrap()
+    }
+
+    fn view(page: usize, y: f64) -> View {
+        View {
+            page,
+            zoom: 1.0,
+            origin: Point::new(0.0, y),
+            width: 64,
+            height: 32,
+            turn: 0,
+        }
+    }
+
+    #[test]
+    fn pictures_are_found_even_inside_forms() {
+        assert!(shows_pictures(&scanned(), 0));
+        let drawn = Document::open(crate::sample::sheets(2, 400.0, 300.0, 10)).unwrap();
+        assert!(!shows_pictures(&drawn, 0));
+        assert!(!shows_pictures(&drawn, 7), "a page that is not there");
+    }
+
+    #[test]
+    fn a_renderer_kept_draws_as_drawing_each_view_alone() {
+        let document = Document::open(crate::sample::sheets(2, 400.0, 300.0, 40)).unwrap();
+        let views = [view(0, 0.0), view(0, 32.0), view(1, 0.0)];
+        let kept = with_renderer(&document, |renderer| {
+            assert!(renderer.document().is_same(&document));
+            views.map(|v| renderer.render_clear(v).unwrap())
+        })
+        .unwrap();
+        for (v, bitmap) in views.iter().zip(kept) {
+            assert_eq!(bitmap, render_clear(&document, *v).unwrap());
+        }
+        let copy = Document::open(document.bytes().to_vec()).unwrap();
+        assert!(!copy.is_same(&document), "the same bytes, opened again");
+    }
 }
