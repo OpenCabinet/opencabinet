@@ -57,6 +57,11 @@ steps are the same, with these differences:
    git push origin review-v1.0.0-beta.1
    ```
 
+   Without git, from the browser: **Actions → Review release → Run
+   workflow**, keep the branch on `main`, type the version (such as
+   `1.0.0-beta.1`) and press **Run workflow**. It builds `main` as it is
+   and makes the tag itself once everything built.
+
 3. **Draft.** The **Review release** workflow checks the tag against both
    versions and the notes, builds and tests Review's Windows installer and
    macOS disk image (each installed, started and updated to a later test

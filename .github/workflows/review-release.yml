@@ -9,6 +9,10 @@
 # version's notes from CHANGELOG.md ("## [Review X.Y.Z]"). Review has a
 # version of its own, apart from OpenCabinet Designer's. A maintainer
 # reviews the draft and publishes it by hand (see docs/releasing.md).
+#
+# It can also be started from the Actions tab without git: "Run workflow"
+# on main with the version. It then builds main as it is and, once
+# everything built, makes the tag itself on that commit for the draft.
 
 name: Review release
 
@@ -16,6 +20,12 @@ on:
   push:
     tags:
       - "review-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Review's version to release, such as 1.0.0-beta.1 (the tag review-v… is made for it)
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -34,10 +44,22 @@ jobs:
       # The tag must be a SemVer version, match Review's and its server's
       # Cargo.toml, and have notes.
       - id: version
+        env:
+          ASKED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          version="${GITHUB_REF_NAME#review-v}"
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            [ "$GITHUB_REF" = "refs/heads/main" ] || { echo "run it on main, not $GITHUB_REF"; exit 1; }
+            version="${ASKED#review-v}"
+            version="${version#v}"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/review-v$version" > /dev/null 2>&1; then
+              echo "review-v$version already exists"; exit 1
+            fi
+          else
+            version="${GITHUB_REF_NAME#review-v}"
+          fi
           if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "not a version tag: $GITHUB_REF_NAME"; exit 1
+            echo "not a version: $version"; exit 1
           fi
           for manifest in crates/opencabinet-review-app/Cargo.toml crates/opencabinet-review-server/Cargo.toml; do
             cargo=$(sed -n 's/^version = "\(.*\)"$/\1/p' "$manifest" | head -1)
@@ -99,13 +121,22 @@ jobs:
             /^\[[^]]*\]: / { next }
             on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "empty notes"; exit 1; }
+      # Started by hand, the tag is made only now that everything built,
+      # on the commit that was built.
+      - name: Make the tag
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/review-v$VERSION" -f sha="$GITHUB_SHA" > /dev/null
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "$GITHUB_REF_NAME" release-files/* \
+          gh release create "review-v$VERSION" release-files/* \
             --repo "$GITHUB_REPOSITORY" \
             --draft $prerelease \
             --verify-tag \
