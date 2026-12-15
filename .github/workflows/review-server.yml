@@ -6,6 +6,8 @@
 # session started on it, joined, a markup crossing it), and keeps it as a
 # downloadable artifact with its license, guide and, on Linux, its
 # systemd service. Run it by hand from the Actions tab ("Run workflow").
+# The release workflow calls it with a version: it then packs each build
+# as one archive, named for the version, for the draft release.
 
 name: Review server
 
@@ -22,12 +24,19 @@ on:
       - packaging/linux/opencabinet-review-server.service
       - .github/workflows/review-server.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: The version being released, such as 0.1.0-beta.2
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Called from the release, it shares the release's run, not a PR's.
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.version || 'dev' }}
   cancel-in-progress: true
 
 defaults:
@@ -63,21 +72,27 @@ jobs:
           "$server" --address 127.0.0.1 --port 0 --data "$RUNNER_TEMP/review-server" > server.out 2>&1 &
           pid=$!
           for _ in $(seq 1 100); do
-            grep -q '^ocs1:' server.out && break
+            grep -q '^ocs[12]:' server.out && break
             sleep 0.2
           done
-          address=$(grep '^ocs1:' server.out) || { cat server.out; exit 1; }
+          address=$(grep '^ocs[12]:' server.out) || { cat server.out; exit 1; }
           "target/release/examples/server_smoke$exe" "$address"
           kill "$pid" || true
           echo "Started, joined and stopped on $RUNNER_OS." >> "$GITHUB_STEP_SUMMARY"
       - name: Gather the files
+        env:
+          RELEASE: ${{ inputs.version }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           case "$RUNNER_OS" in
             Windows) target=windows-x64; exe=".exe" ;;
             *) target=linux-x64; exe="" ;;
           esac
-          name="opencabinet-review-server-$version+dev.$GITHUB_RUN_NUMBER-$target"
+          if [ -n "$RELEASE" ]; then
+            name="opencabinet-review-server-$RELEASE-$target"
+          else
+            name="opencabinet-review-server-$version+dev.$GITHUB_RUN_NUMBER-$target"
+          fi
           mkdir -p "dist/$name"
           cp "target/release/opencabinet-review-server$exe" "dist/$name/"
           cp LICENSES/AGPL-3.0-or-later.txt "dist/$name/LICENSE.txt"
@@ -87,8 +102,29 @@ jobs:
           fi
           echo "NAME=$name" >> "$GITHUB_ENV"
       - name: Upload the server
+        if: inputs.version == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.NAME }}
           path: dist/${{ env.NAME }}
           retention-days: 30
+      # For a release, one archive a system: a .tar.gz keeps the Linux
+      # binary executable, a .zip is what Windows opens.
+      - name: Pack it for the release
+        if: inputs.version != ''
+        working-directory: dist
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "$NAME.zip" "$NAME" > /dev/null
+            echo "ARCHIVE=$NAME.zip" >> "$GITHUB_ENV"
+          else
+            tar -czf "$NAME.tar.gz" "$NAME"
+            echo "ARCHIVE=$NAME.tar.gz" >> "$GITHUB_ENV"
+          fi
+      - name: Upload it for the release
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: dist/${{ env.ARCHIVE }}
+          retention-days: 7

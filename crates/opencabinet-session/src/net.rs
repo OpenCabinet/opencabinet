@@ -11,9 +11,11 @@
 //! only who knows the secret.
 //!
 //! On the connection, frames carry a kind and a length. Whoever joins says
-//! hello with the secret and their name; the host answers with the PDF
-//! and the session as it is; from then on both send Automerge sync
-//! messages whenever they have something to say.
+//! hello with the secret, the protocol's version and their name; the host
+//! answers with the PDF and the session as it is, or with why it refuses;
+//! from then on both send Automerge sync messages whenever they have
+//! something to say, and a ping when they have had nothing to say for a
+//! while, so a session server can tell who has gone.
 
 use std::fmt;
 use std::io::{ErrorKind, Read, Write};
@@ -22,7 +24,7 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use automerge::sync::State;
 use ring::digest::{SHA256, digest};
@@ -40,7 +42,16 @@ use crate::Shared;
 /// The name in the session's certificate.
 const NAME: &str = "opencabinet-review";
 /// The largest frame accepted: a PDF of drawings may be large.
-const MAX_FRAME: u32 = 512 * 1024 * 1024;
+pub(crate) const MAX_FRAME: u32 = 512 * 1024 * 1024;
+/// The largest first frame accepted, before anyone has shown who they
+/// are: a hello, or a request for a room, is small. Nobody unknown makes
+/// a host or a server keep more than this.
+pub(crate) const FIRST_FRAME: u32 = 1024;
+/// The version of what is said on a connection. Whoever speaks another
+/// one is refused with a message, instead of failing in a confusing way.
+pub(crate) const PROTOCOL: u8 = 1;
+/// How long a side that has had nothing to say waits before a ping.
+const PING_EVERY: Duration = Duration::from_secs(20);
 /// How long a read waits before the loop looks for something to send.
 const TICK: Duration = Duration::from_millis(40);
 /// The port a host listens on when it is free, so that a firewall rule
@@ -60,8 +71,9 @@ fn first_port() -> u16 {
 }
 /// How long whoever joins waits for the host to answer at an address.
 const KNOCK: Duration = Duration::from_secs(6);
-/// How long joining may take before either side gives up.
-const GREETING: Duration = Duration::from_secs(30);
+/// How long joining may take before either side gives up: the whole
+/// greeting, TLS included, not each read.
+pub(crate) const GREETING: Duration = Duration::from_secs(30);
 
 pub(crate) const HELLO: u8 = 1;
 pub(crate) const WELCOME: u8 = 2;
@@ -70,6 +82,55 @@ pub(crate) const SYNC: u8 = 3;
 pub(crate) const CREATE: u8 = 4;
 /// The server's answer: the room's secret.
 pub(crate) const CREATED: u8 = 5;
+/// Nothing to say, but still here.
+pub(crate) const PING: u8 = 6;
+/// Why the other side will not go on, as text; the connection then ends.
+pub(crate) const REFUSED: u8 = 7;
+/// Asks a session server whether it will take a room: the version, the
+/// size of what [`CREATE`] will carry and, when the server asks for it,
+/// its key for new rooms.
+pub(crate) const OPEN: u8 = 8;
+/// The server's yes to [`OPEN`]: send the room.
+pub(crate) const GO: u8 = 9;
+
+/// A hello: the secret, a zero byte, the protocol's version, the name.
+/// The first Reviews sent the name right after the secret; a name never
+/// starts with a zero byte, so the two are told apart.
+pub(crate) fn hello_bytes(secret: [u8; 16], name: &str) -> Vec<u8> {
+    let mut hello = secret.to_vec();
+    hello.extend_from_slice(&[0, PROTOCOL]);
+    hello.extend_from_slice(name.as_bytes());
+    hello
+}
+
+/// The secret in a hello and the version it speaks; `None` for the
+/// version when the hello is from before versions.
+pub(crate) fn hello_parts(hello: &[u8]) -> Option<([u8; 16], Option<u8>)> {
+    let secret: [u8; 16] = hello.get(..16)?.try_into().ok()?;
+    let version = match hello.get(16..18) {
+        Some([0, version]) => Some(*version),
+        _ => None,
+    };
+    Some((secret, version))
+}
+
+/// What to tell someone who speaks `version`, when it is not this one.
+pub(crate) fn wrong_version(version: Option<u8>) -> Option<String> {
+    match version {
+        Some(PROTOCOL) => None,
+        Some(v) if v > PROTOCOL => Some(
+            "This host or server runs an older OpenCabinet Review than yours: update it".into(),
+        ),
+        _ => Some(
+            "This host or server runs a newer OpenCabinet Review than yours: update Review".into(),
+        ),
+    }
+}
+
+/// Whether two keys are equal, taking as long whatever they hold.
+pub(crate) fn same_key(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |d, (x, y)| d | (x ^ y)) == 0
+}
 
 /// What someone needs to join a session.
 ///
@@ -375,17 +436,23 @@ fn admit(
     // stop at the first full buffer and drop who is joining.
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
     stream.set_nodelay(true).ok();
-    // Who does not say hello in time is not waited for.
-    stream
-        .set_read_timeout(Some(GREETING))
-        .map_err(|e| e.to_string())?;
     let connection = ServerConnection::new(Arc::clone(config)).map_err(|e| e.to_string())?;
     let mut tls = StreamOwned::new(connection, stream);
-    let mut frames = Frames::default();
-    let (kind, hello) = frames.read_blocking(&mut tls)?;
-    if kind != HELLO || hello.len() < 16 || hello[..16] != secret {
+    // Who does not say hello in time, or says too much, is not waited for.
+    let mut frames = Frames::limited(FIRST_FRAME);
+    let (kind, hello) = frames.read_until(&mut tls, Instant::now() + GREETING)?;
+    let (given, version) = hello_parts(&hello)
+        .filter(|_| kind == HELLO)
+        .ok_or("not invited")?;
+    if !same_key(&given, &secret) {
         return Err("not invited".into());
     }
+    // A Review from before versions speaks this one.
+    if let Some(why) = wrong_version(version.or(Some(PROTOCOL))) {
+        let _ = write_frame(&mut tls, REFUSED, why.as_bytes());
+        return Err(why);
+    }
+    frames.set_limit(MAX_FRAME);
     let session = link
         .shared
         .lock()
@@ -398,7 +465,7 @@ fn admit(
     welcome.extend_from_slice(pdf);
     welcome.extend_from_slice(&session);
     write_frame(&mut tls, WELCOME, &welcome)?;
-    keep_in_step(tls, frames, link, until)
+    keep_in_step(tls, frames, link, until, None)
 }
 
 /// The PDF and the session's bytes in a welcome.
@@ -463,7 +530,7 @@ pub(crate) fn stay(
     link.live.fetch_add(1, Ordering::SeqCst);
     thread::spawn(move || {
         let never = AtomicBool::new(false);
-        let _ = keep_in_step(tls, frames, &link, &never);
+        let _ = keep_in_step(tls, frames, &link, &never, None);
         let left = link.live.fetch_sub(1, Ordering::SeqCst) - 1;
         let moved = link.shared.lock().ok().and_then(|s| s.moved_to());
         if left == 0 && moved.is_none_or(|to| to == via) {
@@ -518,18 +585,30 @@ type Greeted = (StreamOwned<ClientConnection, TcpStream>, Frames, Vec<u8>);
 fn greet(invite: &str, name: &str) -> Result<Greeted, String> {
     let invite: Invite = invite.parse()?;
     let (mut tls, address) = connect(&invite.addresses, invite.port, invite.fingerprint)?;
-    let mut hello = invite.secret.to_vec();
-    hello.extend_from_slice(name.as_bytes());
-    write_frame(&mut tls, HELLO, &hello)
+    write_frame(&mut tls, HELLO, &hello_bytes(invite.secret, name))
         .map_err(|e| format!("The host did not answer as expected: {e}"))?;
     let mut frames = Frames::default();
     let (kind, welcome) = frames.read_blocking(&mut tls).map_err(|e| {
         format!("The host at {address} closed the connection while letting you in: {e}")
     })?;
+    if kind == REFUSED {
+        return Err(refusal(&welcome));
+    }
     if kind != WELCOME {
         return Err("The host did not let you in".into());
     }
     Ok((tls, frames, welcome))
+}
+
+/// The message in a refusal, for the user.
+pub(crate) fn refusal(body: &[u8]) -> String {
+    let why = String::from_utf8_lossy(body);
+    let why = why.trim();
+    if why.is_empty() {
+        "The host did not let you in".into()
+    } else {
+        why.chars().take(300).collect()
+    }
 }
 
 /// Tries every address of the invitation at once, and keeps the first
@@ -632,12 +711,40 @@ impl ServerCertVerifier for Pinned {
 }
 
 /// Frames read so far from a connection, and the bytes of the next one.
-#[derive(Default)]
 pub(crate) struct Frames {
     buffer: Vec<u8>,
+    /// The largest frame taken; a larger one ends the connection.
+    limit: u32,
+    /// Whether bytes arrived since [`Frames::heard`] was last asked.
+    arrived: bool,
+}
+
+impl Default for Frames {
+    fn default() -> Self {
+        Self::limited(MAX_FRAME)
+    }
 }
 
 impl Frames {
+    /// Frames of at most `limit` bytes.
+    pub(crate) fn limited(limit: u32) -> Self {
+        Self {
+            buffer: Vec::new(),
+            limit,
+            arrived: false,
+        }
+    }
+
+    /// Whether anything arrived since this was last asked.
+    pub(crate) fn heard(&mut self) -> bool {
+        std::mem::take(&mut self.arrived)
+    }
+
+    /// Takes frames of at most `limit` bytes from now on.
+    pub(crate) fn set_limit(&mut self, limit: u32) {
+        self.limit = limit;
+    }
+
     /// The next whole frame in the buffer, if one has arrived.
     pub(crate) fn next(&mut self) -> Result<Option<(u8, Vec<u8>)>, String> {
         if self.buffer.len() < 5 {
@@ -649,7 +756,7 @@ impl Frames {
             self.buffer[3],
             self.buffer[4],
         ]);
-        if length > MAX_FRAME {
+        if length > self.limit {
             return Err("a frame is too large".into());
         }
         let end = 5 + usize::try_from(length).map_err(|e| e.to_string())?;
@@ -657,8 +764,18 @@ impl Frames {
             return Ok(None);
         }
         let kind = self.buffer[0];
-        let body = self.buffer[5..end].to_vec();
-        self.buffer.drain(..end);
+        // A frame that is all the buffer holds, as a large one usually is,
+        // becomes the body where it lies: no copy, and the buffer does not
+        // keep its size afterwards.
+        let body = if self.buffer.len() == end {
+            let mut body = std::mem::take(&mut self.buffer);
+            body.drain(..5);
+            body
+        } else {
+            let body = self.buffer[5..end].to_vec();
+            self.buffer.drain(..end);
+            body
+        };
         Ok(Some((kind, body)))
     }
 
@@ -670,10 +787,44 @@ impl Frames {
             Ok(0) => Ok(false),
             Ok(n) => {
                 self.buffer.extend_from_slice(&chunk[..n]);
+                self.arrived = true;
                 Ok(true)
             }
             Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(true),
             Err(e) => Err(e.to_string()),
+        }
+    }
+
+    /// Waits for the next whole frame until `deadline`, however the data
+    /// trickles in; the TLS handshake, when it is still to come, counts.
+    pub(crate) fn read_until<C, S>(
+        &mut self,
+        tls: &mut StreamOwned<C, TcpStream>,
+        deadline: Instant,
+    ) -> Result<(u8, Vec<u8>), String>
+    where
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<S>>,
+        S: rustls::SideData,
+    {
+        let mut chunk = vec![0; 16 * 1024];
+        loop {
+            if let Some(frame) = self.next()? {
+                return Ok(frame);
+            }
+            let left = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or("the other side took too long")?;
+            tls.sock
+                .set_read_timeout(Some(left))
+                .map_err(|e| e.to_string())?;
+            match tls.read(&mut chunk) {
+                Ok(0) => return Err("the connection closed".into()),
+                Ok(n) => self.buffer.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(e) => return Err(e.to_string()),
+            }
         }
     }
 
@@ -711,12 +862,14 @@ pub(crate) fn write_frame(stream: &mut impl Write, kind: u8, body: &[u8]) -> Res
 }
 
 /// Sends what this side has to say and takes in what the other says,
-/// until either side leaves.
+/// until either side leaves, or, with `idle`, until the other side has
+/// said nothing, not even a ping, for that long.
 pub(crate) fn keep_in_step<C, S>(
     mut tls: StreamOwned<C, TcpStream>,
     mut frames: Frames,
     link: &Link,
     until: &AtomicBool,
+    idle: Option<Duration>,
 ) -> Result<(), String>
 where
     C: std::ops::DerefMut<Target = rustls::ConnectionCommon<S>>,
@@ -726,6 +879,7 @@ where
         .set_read_timeout(Some(TICK))
         .map_err(|e| e.to_string())?;
     let mut state = State::new();
+    let (mut said, mut heard) = (Instant::now(), Instant::now());
     while !link.stopped() && !until.load(Ordering::SeqCst) {
         let outgoing = link
             .shared
@@ -734,9 +888,19 @@ where
             .outgoing(&mut state);
         if let Some(message) = outgoing {
             write_frame(&mut tls, SYNC, &message)?;
+            said = Instant::now();
+        } else if said.elapsed() >= PING_EVERY {
+            write_frame(&mut tls, PING, &[])?;
+            said = Instant::now();
         }
         if !frames.fill(&mut tls)? {
             return Ok(());
+        }
+        if frames.heard() {
+            heard = Instant::now();
+        }
+        if idle.is_some_and(|idle| heard.elapsed() > idle) {
+            return Err("the other side went silent".into());
         }
         while let Some((kind, body)) = frames.next()? {
             if kind != SYNC {
@@ -761,6 +925,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hello_says_its_version_and_older_ones_are_told_apart() {
+        let hello = hello_bytes([3; 16], "María");
+        assert_eq!(hello_parts(&hello), Some(([3; 16], Some(PROTOCOL))));
+        // The first Reviews sent the name right after the secret.
+        let mut old = vec![3; 16];
+        old.extend_from_slice("María".as_bytes());
+        assert_eq!(hello_parts(&old), Some(([3; 16], None)));
+        assert_eq!(hello_parts(&[3; 15]), None);
+        assert!(wrong_version(Some(PROTOCOL)).is_none());
+        assert!(wrong_version(Some(PROTOCOL + 1)).unwrap().contains("older"));
+        assert!(wrong_version(None).unwrap().contains("newer"));
+        assert!(same_key(&[1, 2], &[1, 2]));
+        assert!(!same_key(&[1, 2], &[1, 3]));
+        assert!(!same_key(&[1, 2], &[1]));
+    }
+
+    #[test]
+    fn frames_larger_than_the_limit_are_refused_before_they_arrive() {
+        let mut frames = Frames::limited(8);
+        frames.buffer.extend_from_slice(&[HELLO, 0, 0, 0, 9]);
+        assert!(frames.next().is_err());
+        let mut frames = Frames::limited(8);
+        frames
+            .buffer
+            .extend_from_slice(&[SYNC, 0, 0, 0, 2, 7, 8, PING, 0, 0]);
+        assert_eq!(frames.next().unwrap(), Some((SYNC, vec![7, 8])));
+        assert_eq!(frames.next().unwrap(), None);
+        frames.buffer.extend_from_slice(&[0, 0]);
+        // The last frame becomes the body where it lies.
+        assert_eq!(frames.next().unwrap(), Some((PING, vec![])));
+        assert_eq!(frames.buffer.capacity(), 0);
+    }
 
     #[test]
     fn an_invitation_is_written_and_read_back() {

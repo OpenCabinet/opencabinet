@@ -2855,7 +2855,7 @@ impl Viewer {
     }
 
     /// Starts a review session on the session server at `server`
-    /// (`ocs1:…`), for people on other networks.
+    /// (`ocs2:…`), for people on other networks.
     ///
     /// # Errors
     /// A message for the user when the server cannot be reached or

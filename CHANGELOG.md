@@ -138,9 +138,19 @@ follow [Semantic Versioning](https://semver.org/).
     it.
   - **Session server:** `opencabinet-review-server` (AGPL-3.0-or-later)
     holds sessions for people on different networks. It prints a server
-    address (`ocs1:…`); Review starts a session there from the Session
-    panel, and the invitation it gets works like any other. The server
-    keeps its certificate on disk, so its address stays the same.
+    address (`ocs2:…`) that carries the server's key for new sessions;
+    Review starts a session there from the Session panel, and the
+    invitation it gets works like any other. The server keeps its
+    certificate and key on disk, readable only by its account, so its
+    address stays the same. It keeps unknown people within narrow
+    limits: a small first message within 30 seconds, a cap on
+    connections and on the memory rooms take, a size limit for
+    drawings, and members who stay silent past 90 seconds let go (Review
+    pings every 20). Hosts, guests and servers say which protocol
+    version they speak and refuse another with a clear message. It logs
+    who connects, rooms started, joined and closed, and every refusal,
+    without secrets, and can listen on one address only (`--bind`).
+    Releases carry it for Linux and Windows with SHA-256 checksums.
   - **Turn the view:** View > Turn view turns every page a quarter turn
     on screen without changing the file; markups, snapping and
     measuring turn with it, and the status bar says how far.

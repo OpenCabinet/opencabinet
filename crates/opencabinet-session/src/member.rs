@@ -144,7 +144,7 @@ impl Participant {
         Ok((joined, pdf))
     }
 
-    /// Starts a session on the session server at `server` (`ocs1:…`).
+    /// Starts a session on the session server at `server` (`ocs2:…`).
     ///
     /// # Errors
     /// A message for the user when it cannot.
