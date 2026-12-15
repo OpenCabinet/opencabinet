@@ -341,8 +341,9 @@ session and send the invitation; across offices, use a session server (see
 - The Windows installer and the macOS app are not signed with a paid
   certificate. Windows warns that it protected your PC: choose **More
   info**, then **Run anyway**, after checking the download against
-  `SHA256SUMS.txt`. On macOS, open the app the first time with
-  Control-click, then **Open**.
+  `SHA256SUMS.txt`. On macOS 15 and later, open the app once, then
+  choose **Open Anyway** in System Settings > Privacy & Security; on
+  macOS 14 and earlier, Control-click it and choose **Open**.
 - A session server must run the same version as Review; a different one
   is refused with a message saying which to update.
 
