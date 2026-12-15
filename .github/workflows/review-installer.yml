@@ -4,7 +4,8 @@
 # Builds the Windows installer of OpenCabinet Review (RFC-0004), installs
 # it, checks that the program starts, uninstalls it, and keeps the
 # installer as a downloadable artifact. Run it by hand for a test build,
-# from the Actions tab ("Run workflow"). Review has no release yet.
+# from the Actions tab ("Run workflow"). Review's release workflow calls
+# it with a version, for the draft release.
 
 name: Review installer
 
@@ -20,12 +21,18 @@ on:
       - packaging/windows/opencabinet-review.iss
       - .github/workflows/review-installer.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: The version being released, such as 1.0.0-beta.1
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: review-installer-${{ github.ref }}-${{ inputs.version || 'dev' }}
   cancel-in-progress: true
 
 defaults:
@@ -63,12 +70,14 @@ jobs:
           if ($hash -ne $env:INNO_SHA256) { throw "unexpected checksum $hash" }
           Start-Process .\inno.exe -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/DIR=C:\inno'
       # A test build is Review's own version plus the run number, as SemVer
-      # build metadata.
+      # build metadata; a release is the version released.
       - name: Build the installer
+        env:
+          RELEASE: ${{ inputs.version }}
         run: |
           $manifest = 'crates\opencabinet-review-app\Cargo.toml'
           $cargo = (Select-String -Path $manifest -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          $version = "$cargo+dev.$env:GITHUB_RUN_NUMBER"
+          $version = if ($env:RELEASE) { $env:RELEASE } else { "$cargo+dev.$env:GITHUB_RUN_NUMBER" }
           $numeric = ($cargo -replace '[-+].*$', '') + ".$env:GITHUB_RUN_NUMBER"
           & C:\inno\ISCC.exe /Q "/DAppVersion=$version" "/DNumericVersion=$numeric" packaging\windows\opencabinet-review.iss
           if ($LASTEXITCODE -ne 0) { throw 'the installer did not build' }
@@ -101,4 +110,4 @@ jobs:
         with:
           name: OpenCabinet-Review-${{ env.VERSION }}-windows-x64
           path: ${{ env.INSTALLER }}
-          retention-days: 30
+          retention-days: ${{ inputs.version && 7 || 30 }}

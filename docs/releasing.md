@@ -36,3 +36,31 @@ hand. Nothing reaches users until a person presses **Publish**.
 If the workflow fails, fix the cause in a pull request, delete the tag
 (`git push origin :refs/tags/v0.1.0-beta.1` and `git tag -d v0.1.0-beta.1`)
 and push it again on the fixed `main`.
+
+## OpenCabinet Review
+
+Review has releases and a version of its own (RFC-0004 §1), apart from
+the designer's: the `version` in `crates/opencabinet-review-app/Cargo.toml`,
+which its session server, `crates/opencabinet-review-server`, shares. The
+steps are the same, with these differences:
+
+1. **Prepare.** Set both versions, and move Review's changes to a section
+   `## [Review X.Y.Z] - YYYY-MM-DD` in `CHANGELOG.md`, with its link
+   definition.
+2. **Tag** with `review-v`:
+
+   ```bash
+   git tag -a review-v1.0.0-beta.1 -m "OpenCabinet Review 1.0.0-beta.1"
+   ```
+
+   ```bash
+   git push origin review-v1.0.0-beta.1
+   ```
+
+3. **Draft.** The **Review release** workflow checks the tag against both
+   versions and the notes, builds and tests Review's Windows installer,
+   builds and checks the session server for Linux and Windows, and creates
+   a draft release with them, `SHA256SUMS.txt` and the notes. It never
+   marks itself as the latest release, which stays the designer's.
+4. **Publish** after installing Review from the draft and opening a
+   drawing with it.

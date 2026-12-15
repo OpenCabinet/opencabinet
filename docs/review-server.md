@@ -17,8 +17,8 @@ changes.
 
 ## Get it
 
-From the next release on, each release carries it for Linux
-(`.tar.gz`) and Windows (`.zip`),
+Each release of OpenCabinet Review (tagged `review-v…`) carries it for
+Linux (`.tar.gz`) and Windows (`.zip`), at Review's version,
 with this guide, its license and, for Linux, a systemd service; check
 the download against `SHA256SUMS.txt` in the same release
 (`sha256sum -c --ignore-missing SHA256SUMS.txt`). Between releases, each

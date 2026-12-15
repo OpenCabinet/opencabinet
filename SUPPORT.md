@@ -5,8 +5,8 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 
 # Getting help
 
-OpenCabinet is a volunteer project in pre-alpha; there is no software to
-support yet. In the meantime:
+OpenCabinet is a volunteer project; its programs are in beta. To get help
+or report a problem:
 
 - **Questions, ideas and millwork know-how:** use
   [GitHub Discussions](../../discussions). English and Spanish are both
