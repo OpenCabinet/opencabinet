@@ -17,7 +17,8 @@ changes.
 
 ## Get it
 
-Each release carries it for Linux (`.tar.gz`) and Windows (`.zip`),
+From the next release on, each release carries it for Linux
+(`.tar.gz`) and Windows (`.zip`),
 with this guide, its license and, for Linux, a systemd service; check
 the download against `SHA256SUMS.txt` in the same release
 (`sha256sum -c --ignore-missing SHA256SUMS.txt`). Between releases, each
@@ -54,7 +55,9 @@ prints the **server address**, such as
 `ocs2:review.example.org:47100:3f2a…:9c41…`. The last part is the
 server's **key for new sessions**: only who has the whole address can
 start a session on the server. Give it only to the people who start
-sessions; whoever joins needs just the invitation. With `--open` the
+sessions, and treat it as a secret: keep it out of public chats,
+issues and screenshots. Whoever joins needs just the invitation. With
+`--open` the
 address has no key (`ocs1:…`) and anyone who reaches the port can start
 a session. Open the port in the machine's firewall.
 
