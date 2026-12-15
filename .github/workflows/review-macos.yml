@@ -68,8 +68,12 @@ jobs:
         run: |
           cargo build --locked --release -p opencabinet-review-app --target aarch64-apple-darwin
           cargo build --locked --release -p opencabinet-review-app --target x86_64-apple-darwin
+      # The runner's .NET is not where vpk's launcher looks for it, so
+      # vpk is told where it is.
       - name: Install vpk
-        run: dotnet tool install -g vpk --version "$VPK_VERSION"
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          echo "DOTNET_ROOT=$(dirname "$(realpath "$(command -v dotnet)")")" >> "$GITHUB_ENV"
       # A release names its version, which must be Review's own; any other
       # run builds Review's version as it is.
       - name: Version
