@@ -12,13 +12,18 @@
 Description=OpenCabinet Review session server
 After=network-online.target
 Wants=network-online.target
+# With --bind on a Tailscale address, also start after Tailscale:
+#After=tailscaled.service
+#Wants=tailscaled.service
 
 [Service]
 ExecStart=/usr/local/bin/opencabinet-review-server --address review.example.org --port 47100 --data ${STATE_DIRECTORY}
-# Its own user, made for it; its certificate kept in /var/lib.
+# Its own user, made for it; its certificate and keys kept in /var/lib,
+# readable by it only.
 DynamicUser=yes
 StateDirectory=opencabinet-review-server
 StateDirectoryMode=0700
+UMask=0077
 Restart=on-failure
 # It needs the network and its folder, nothing else.
 NoNewPrivileges=yes

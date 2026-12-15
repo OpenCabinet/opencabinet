@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Checks a running session server from outside, as Review would use it:
-//! `cargo run -p opencabinet-session --example server_smoke -- ocs1:…`.
+//! `cargo run -p opencabinet-session --example server_smoke -- ocs2:…`.
 //! It starts a session on the server with a drawing made here, joins it
 //! as someone else, sees a markup cross, and prints `ok`; it exits with
 //! an error otherwise.
@@ -17,7 +17,7 @@ use opencabinet_session::{Participant, Shared};
 
 fn main() -> ExitCode {
     let Some(server) = std::env::args().nth(1) else {
-        eprintln!("usage: server_smoke ocs1:…");
+        eprintln!("usage: server_smoke ocs2:…");
         return ExitCode::from(2);
     };
     match check(&server) {
