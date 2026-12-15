@@ -1,10 +1,13 @@
 # SPDX-FileCopyrightText: 2026 OpenCabinet contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Builds the Windows installer of OpenCabinet Review (RFC-0004), installs
-# it, checks that the program starts, uninstalls it, and keeps the
-# installer as a downloadable artifact. Run it by hand for a test build,
-# from the Actions tab ("Run workflow"). Review has no release yet.
+# Builds the Windows installer of OpenCabinet Review (RFC-0004) with
+# Velopack, and checks it as a person would use it: installed, started,
+# updated to a later version from a folder of packages, and uninstalled.
+# Pull requests keep the installer as a download for 30 days; a release
+# (the version given by the release workflow) also keeps the update
+# packages, which go on the GitHub release beside it. Run it by hand from
+# the Actions tab ("Run workflow").
 
 name: Review installer
 
@@ -17,15 +20,21 @@ on:
       - crates/opencabinet-review-app/**
       - crates/opencabinet-session/**
       - Cargo.lock
-      - packaging/windows/opencabinet-review.iss
       - .github/workflows/review-installer.yml
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: The version being released, which must match Review's Cargo.toml.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: review-installer-${{ github.ref }}-${{ inputs.version || 'dev' }}
   cancel-in-progress: true
 
 defaults:
@@ -33,8 +42,9 @@ defaults:
     shell: pwsh
 
 env:
-  INNO_VERSION: 6.7.1
-  INNO_SHA256: 4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0
+  # vpk, Velopack's packer, the same version as the velopack crate in
+  # crates/opencabinet-review-app/Cargo.toml.
+  VPK_VERSION: 1.3.39-g8d2844f
   # Half of the 50 MB budget for an installer (ADR-0014).
   MAX_INSTALLER_BYTES: 26214400
 
@@ -52,53 +62,120 @@ jobs:
         run: rustup toolchain install
       - name: Build
         run: cargo build --locked --release -p opencabinet-review-app
-      # The released Inno Setup, verified against the checksum GitHub
-      # publishes for it.
-      - name: Install Inno Setup
-        run: |
-          $tag = 'is-' + $env:INNO_VERSION.Replace('.', '_')
-          $url = "https://github.com/jrsoftware/issrc/releases/download/$tag/innosetup-$env:INNO_VERSION.exe"
-          Invoke-WebRequest $url -OutFile inno.exe
-          $hash = (Get-FileHash inno.exe -Algorithm SHA256).Hash
-          if ($hash -ne $env:INNO_SHA256) { throw "unexpected checksum $hash" }
-          Start-Process .\inno.exe -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/DIR=C:\inno'
-      # A test build is Review's own version plus the run number, as SemVer
-      # build metadata.
-      - name: Build the installer
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version $env:VPK_VERSION
+      # A release names its version, which must be Review's own; any other
+      # run builds Review's version as it is.
+      - name: Version
+        env:
+          RELEASE: ${{ inputs.version }}
         run: |
           $manifest = 'crates\opencabinet-review-app\Cargo.toml'
           $cargo = (Select-String -Path $manifest -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-          $version = "$cargo+dev.$env:GITHUB_RUN_NUMBER"
-          $numeric = ($cargo -replace '[-+].*$', '') + ".$env:GITHUB_RUN_NUMBER"
-          & C:\inno\ISCC.exe /Q "/DAppVersion=$version" "/DNumericVersion=$numeric" packaging\windows\opencabinet-review.iss
+          if ($env:RELEASE -and $env:RELEASE -ne $cargo) { throw "releasing $env:RELEASE, but Review's Cargo.toml says $cargo" }
+          "VERSION=$cargo" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      # The packages of the latest published release, so vpk can make a
+      # delta from it; the first release has none.
+      - name: Earlier release
+        if: inputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force target\releases | Out-Null
+          vpk download github --repoUrl "https://github.com/$env:GITHUB_REPOSITORY" `
+            --channel review-win --pre --token $env:GH_TOKEN --outputDir target\releases
+          if ($LASTEXITCODE -ne 0) { 'No earlier release to make a delta from.'; $global:LASTEXITCODE = 0 }
+      # The program and its license, packed by Velopack into an installer
+      # that needs no administrator rights, and the packages its updater
+      # downloads.
+      - name: Build the installer
+        run: |
+          $stage = 'target\review-win'
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item target\release\opencabinet-review.exe $stage
+          Copy-Item LICENSE (Join-Path $stage 'LICENSE.txt')
+          vpk pack --channel review-win --packId OpenCabinetReview --packVersion $env:VERSION `
+            --packDir $stage --mainExe opencabinet-review.exe `
+            --packTitle 'OpenCabinet Review' --packAuthors 'OpenCabinet contributors' `
+            --noPortable --outputDir target\releases
           if ($LASTEXITCODE -ne 0) { throw 'the installer did not build' }
-          $installer = "target\installer\OpenCabinet-Review-$version-windows-x64.exe"
+          Get-ChildItem target\releases | Format-Table Name, Length | Out-String | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          $setup = Get-ChildItem target\releases\*-Setup.exe | Select-Object -First 1
+          New-Item -ItemType Directory -Force target\installer | Out-Null
+          $installer = "target\installer\OpenCabinet-Review-$env:VERSION-windows-x64.exe"
+          Move-Item $setup.FullName $installer -Force
           $size = (Get-Item $installer).Length
           "Installer: $([math]::Round($size / 1KB)) KB" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
           if ($size -gt [long]$env:MAX_INSTALLER_BYTES) { throw 'the installer is over half its budget' }
-          "VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "INSTALLER=$installer" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-      # Install as a user would, without administrator rights, check that the
-      # program starts and keeps running, then uninstall.
-      - name: Install, start and uninstall
+      # Install as a user would, without administrator rights, and check
+      # that the program starts and keeps running, and that Explorer offers
+      # it for PDFs.
+      - name: Install and start
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP 'OpenCabinet Review'
-          Start-Process $env:INSTALLER -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/CURRENTUSER', "/DIR=`"$dir`""
-          $exe = Join-Path $dir 'opencabinet-review.exe'
+          Start-Process $env:INSTALLER -Wait -ArgumentList '--silent'
+          $root = Join-Path $env:LOCALAPPDATA 'OpenCabinetReview'
+          $exe = Join-Path $root 'current\opencabinet-review.exe'
           if (-not (Test-Path $exe)) { throw 'opencabinet-review.exe was not installed' }
+          if (-not (Test-Path 'HKCU:\Software\Classes\.pdf\OpenWithList\opencabinet-review.exe')) { throw 'Review is not under Open with for PDFs' }
+          Get-Process opencabinet-review -ErrorAction SilentlyContinue | Stop-Process -Force
           $app = Start-Process $exe -PassThru
-          Start-Sleep -Seconds 5
+          Start-Sleep -Seconds 8
           if ($app.HasExited) { throw "the program exited with code $($app.ExitCode)" }
           Stop-Process -Id $app.Id
           $app.WaitForExit()
-          Start-Process (Join-Path $dir 'unins000.exe') -Wait -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES'
-          # The uninstaller removes itself from a copy; give it a moment.
-          Start-Sleep -Seconds 3
-          if (Test-Path $exe) { throw 'the uninstaller left opencabinet-review.exe behind' }
-          'Installed, started and uninstalled.' | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          "ROOT=$root" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "EXE=$exe" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      # The same program packed again as a later version, in a folder of
+      # its own: the installed copy finds it on opening, downloads it (a
+      # delta), and is that version the next time it opens.
+      - name: Update
+        run: |
+          $parts = ($env:VERSION -replace '[-+].*$', '').Split('.')
+          $later = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)-ci"
+          $feed = Join-Path $env:RUNNER_TEMP 'feed'
+          New-Item -ItemType Directory -Force $feed | Out-Null
+          Copy-Item target\releases\* $feed
+          vpk pack --channel review-win --packId OpenCabinetReview --packVersion $later `
+            --packDir target\review-win --mainExe opencabinet-review.exe `
+            --packTitle 'OpenCabinet Review' --noPortable --noInst --outputDir $feed
+          if ($LASTEXITCODE -ne 0) { throw 'the later version did not pack' }
+          $env:OPENCABINET_REVIEW_FEED = $feed
+          $app = Start-Process $env:EXE -PassThru
+          Start-Sleep -Seconds 25
+          Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+          Remove-Item Env:\OPENCABINET_REVIEW_FEED
+          Get-ChildItem (Join-Path $env:ROOT 'packages') | Format-Table Name, Length | Out-String | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          Start-Process $env:EXE | Out-Null
+          Start-Sleep -Seconds 25
+          Get-Process opencabinet-review -ErrorAction SilentlyContinue | Stop-Process -Force
+          $now = ([xml](Get-Content (Join-Path $env:ROOT 'current\sq.version'))).package.metadata.version
+          "Installed $env:VERSION, now $now" | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
+          if ($now -ne $later) { throw "the program did not update itself to $later" }
+      - name: Uninstall
+        run: |
+          Start-Process (Join-Path $env:ROOT 'Update.exe') -Wait -ArgumentList '--uninstall', '--silent'
+          Start-Sleep -Seconds 5
+          if (Test-Path $env:EXE) { throw 'the uninstaller left opencabinet-review.exe behind' }
+          if (Test-Path 'HKCU:\Software\Classes\.pdf\OpenWithList\opencabinet-review.exe') { throw 'the uninstaller left Open with behind' }
+          'Installed, started, updated and uninstalled.' | Tee-Object -Append $env:GITHUB_STEP_SUMMARY
       - name: Upload the installer
+        if: inputs.version == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: OpenCabinet-Review-${{ env.VERSION }}-windows-x64
           path: ${{ env.INSTALLER }}
           retention-days: 30
+      # For the release: the installer and what the updater reads, the
+      # list of packages and the packages themselves.
+      - name: Upload the release files
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenCabinet-Review-${{ env.VERSION }}-windows-x64
+          path: |
+            ${{ env.INSTALLER }}
+            target/releases/*-${{ env.VERSION }}-*.nupkg
+            target/releases/releases.review-win.json
+            target/releases/assets.review-win.json
+          retention-days: 7

@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+SPDX-FileCopyrightText: 2026 OpenCabinet contributors
+SPDX-License-Identifier: GPL-3.0-or-later
+
+OpenCabinet Review's bundle description for macOS. package.sh puts the
+version in place of @VERSION@ and @SHORT_VERSION@.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key>
+  <string>OpenCabinet Review</string>
+  <key>CFBundleDisplayName</key>
+  <string>OpenCabinet Review</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.opencabinet.review</string>
+  <key>CFBundleExecutable</key>
+  <string>opencabinet-review</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@SHORT_VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@VERSION@</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>11.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSHumanReadableCopyright</key>
+  <string>OpenCabinet contributors. GPL-3.0-or-later.</string>
+</dict>
+</plist>

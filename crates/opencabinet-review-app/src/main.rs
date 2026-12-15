@@ -9,6 +9,9 @@
 use slint::ComponentHandle;
 
 fn main() -> Result<(), slint::PlatformError> {
+    // First of all: the installer and the updater may have started Review
+    // to finish their work, and an update downloaded earlier goes in now.
+    opencabinet_review_app::updates::start();
     // The PDFs given on the command line, or opened with Review from the
     // system's file manager, each in a tab.
     let paths: Vec<std::path::PathBuf> = std::env::args_os()

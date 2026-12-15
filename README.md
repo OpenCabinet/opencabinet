@@ -50,8 +50,10 @@ and see the [changelog](CHANGELOG.md) for what it does and does not do yet.
 early development: it opens drawings, marks them up with clouds, callouts,
 stamps and a dozen other tools, measures lengths, areas and counts to scale,
 and saves the markups into the PDF as standard annotations, keeping those
-other programs made. It has no release yet; test installers come from the
-**Review installer** workflow (see [`packaging/windows`](packaging/windows/)).
+other programs made. It installs on Windows and macOS and keeps itself up
+to date (see [Installing OpenCabinet Review](docs/install-review.md)); test
+installers come from the **Review installer** and **Review for macOS**
+workflows.
 
 See the [roadmap](ROADMAP.md) for what comes next. Decisions that are hard
 to reverse are recorded as [architecture decision records](docs/adr/).

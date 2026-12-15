@@ -25,6 +25,7 @@ serde_json = { workspace = true }
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 rfd = "0.17.2"
 slint = "1.18.1"
+velopack = "=1.3.39-g8d2844f"
 
 [build-dependencies]
 slint-build = "1.18.1"
