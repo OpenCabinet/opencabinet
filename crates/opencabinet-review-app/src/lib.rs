@@ -703,10 +703,10 @@ const THUMBNAIL: (f64, f64) = (120.0, 80.0);
     reason = "thumbnail sizes are small positive numbers"
 )]
 fn thumbnail(
-    document: &opencabinet_pdf::Document,
+    renderer: &mut opencabinet_pdf::Renderer<'_>,
     index: usize,
 ) -> Option<opencabinet_pdf::Bitmap> {
-    let page = document.pages().get(index)?;
+    let page = renderer.document().pages().get(index)?;
     let zoom = (THUMBNAIL.0 / page.width).min(THUMBNAIL.1 / page.height);
     let view = View {
         page: index,
@@ -716,7 +716,7 @@ fn thumbnail(
         height: (page.height * zoom).ceil().max(1.0) as u32,
         turn: 0,
     };
-    render(document, view).ok()
+    renderer.render(view).ok()
 }
 
 /// The name and version shown to users.
@@ -2001,28 +2001,39 @@ impl App {
         let generation = *self.generation.borrow();
         let weak = window.as_weak();
         std::thread::spawn(move || {
-            for index in 0..count {
-                let Some(bitmap) = thumbnail(&document, index) else {
-                    continue;
-                };
-                let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                    &bitmap.pixels,
-                    bitmap.width,
-                    bitmap.height,
-                );
-                let delivered = weak.upgrade_in_event_loop(move |window| {
-                    if window.get_document_number() != i32::try_from(generation).unwrap_or(-1) {
+            // The PDF read once for every thumbnail.
+            let _ = opencabinet_pdf::with_renderer(&document, |renderer| {
+                for index in 0..count {
+                    // The page in view comes first: thumbnails wait while
+                    // it is being drawn, a few seconds at most.
+                    for _ in 0..200 {
+                        if !tiles::drawing() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                    }
+                    let Some(bitmap) = thumbnail(renderer, index) else {
+                        continue;
+                    };
+                    let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                        &bitmap.pixels,
+                        bitmap.width,
+                        bitmap.height,
+                    );
+                    let delivered = weak.upgrade_in_event_loop(move |window| {
+                        if window.get_document_number() != i32::try_from(generation).unwrap_or(-1) {
+                            return;
+                        }
+                        let thumbnails = window.get_thumbnails();
+                        if index < thumbnails.row_count() {
+                            thumbnails.set_row_data(index, Image::from_rgba8(buffer));
+                        }
+                    });
+                    if delivered.is_err() {
                         return;
                     }
-                    let thumbnails = window.get_thumbnails();
-                    if index < thumbnails.row_count() {
-                        thumbnails.set_row_data(index, Image::from_rgba8(buffer));
-                    }
-                });
-                if delivered.is_err() {
-                    return;
                 }
-            }
+            });
         });
         window.set_document_number(i32::try_from(generation).unwrap_or(-1));
     }
@@ -2440,22 +2451,22 @@ impl App {
             window.set_view_zoom(view.zoom as f32);
             window.set_view_x(view.origin.x as f32);
             window.set_view_y(view.origin.y as f32);
+            window.set_page_width(page.width as f32);
+            window.set_page_height(page.height as f32);
         }
-        match layers {
-            Ok(layers) => {
-                self.layers[0].borrow_mut().show(&layers.overview);
-                self.layers[1].borrow_mut().show(&layers.under);
-                self.layers[2].borrow_mut().show(&layers.over);
-                probe::SHARP.store(layers.sharp, std::sync::atomic::Ordering::Relaxed);
-                if probe::MEASURE.load(std::sync::atomic::Ordering::Relaxed) {
-                    probe::left_empty(&layers, view, (page.width, page.height));
-                }
-                let tiles = self.tiles.borrow();
-                if (tiles.waiting() || tiles.settling()) && !self.tile_timer.running() {
-                    self.tile_timer.restart();
-                }
-            }
-            Err(e) => window.set_status(format!("Cannot draw the page: {e}").into()),
+        self.layers[0].borrow_mut().show(&layers.overview);
+        self.layers[1].borrow_mut().show(&layers.under);
+        self.layers[2].borrow_mut().show(&layers.over);
+        probe::SHARP.store(layers.sharp, std::sync::atomic::Ordering::Relaxed);
+        if probe::MEASURE.load(std::sync::atomic::Ordering::Relaxed) {
+            probe::left_empty(&layers, view, (page.width, page.height));
+        }
+        let tiles = self.tiles.borrow();
+        if let Some(e) = tiles.failed() {
+            window.set_status(format!("Cannot draw the page: {e}").into());
+        }
+        if (tiles.waiting() || tiles.settling()) && !self.tile_timer.running() {
+            self.tile_timer.restart();
         }
     }
 
