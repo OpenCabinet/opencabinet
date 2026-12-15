@@ -43,6 +43,14 @@ defaults:
   run:
     shell: bash
 
+env:
+  # The Linux runner's C compiler builds for recent processors (AVX2, BMI)
+  # unless told otherwise, and ring's C code would then crash with "Illegal
+  # instruction" on older ones, such as a 2012 Core i7. The server must run
+  # on any 64-bit PC, so its C code is built for the base x86-64 level; ring
+  # still picks its faster assembly at run time when the processor has it.
+  CFLAGS_x86_64_unknown_linux_gnu: -march=x86-64 -mtune=generic
+
 jobs:
   server:
     name: Review server (${{ matrix.os }})
@@ -79,6 +87,41 @@ jobs:
           "target/release/examples/server_smoke$exe" "$address"
           kill "$pid" || true
           echo "Started, joined and stopped on $RUNNER_OS." >> "$GITHUB_STEP_SUMMARY"
+      # The first start makes the TLS key and certificate, the code that
+      # crashed on old processors. Run it on an emulated 2010 processor
+      # (no AVX, AVX2 or BMI) and check it gets as far as its address. It
+      # runs in a Debian container, as on a home server, because the
+      # runner's own system libraries may themselves need a newer processor.
+      - name: Start it on an old processor
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$PWD/target/release:/server:ro" debian:stable-slim bash -euo pipefail -c '
+            apt-get update -qq
+            apt-get install -y -qq qemu-user > /dev/null
+            qemu-x86_64 -cpu Westmere /bin/true || { echo "Debian itself does not run on the emulated processor"; exit 1; }
+            data=$(mktemp -d)
+            status=0
+            timeout 60 qemu-x86_64 -cpu Westmere /server/opencabinet-review-server \
+              --address 127.0.0.1 --port 0 --data "$data" > old.out 2>&1 &
+            pid=$!
+            for _ in $(seq 1 250); do
+              grep -q "^ocs[12]:" old.out && break
+              kill -0 "$pid" 2> /dev/null || break
+              sleep 0.2
+            done
+            grep -q "^ocs[12]:" old.out || status=1
+            kill "$pid" 2> /dev/null || true
+            wait "$pid" 2> /dev/null || true
+            cat old.out
+            if [ "$status" -ne 0 ]; then
+              echo "the server did not start on an old processor"
+              exit 1
+            fi
+            for file in key.der certificate.der room.key; do
+              [ -s "$data/$file" ] || { echo "no $file"; exit 1; }
+            done
+          '
+          echo "Started on an emulated processor without AVX or BMI." >> "$GITHUB_STEP_SUMMARY"
       - name: Gather the files
         env:
           RELEASE: ${{ inputs.version }}
