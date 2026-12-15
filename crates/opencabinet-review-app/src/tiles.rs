@@ -19,6 +19,7 @@
 //!   when the zoom has changed again, is skipped.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -26,6 +27,16 @@ use opencabinet_pdf::{Bitmap, Document, Error, Point, Renderer, View};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 
 use crate::probe;
+
+/// Jobs sent to the drawing threads and not done yet, in every window.
+static DRAWING: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether pieces of a page in view are being drawn, so that other work
+/// on pictures, such as thumbnails, can wait for them.
+#[must_use]
+pub fn drawing() -> bool {
+    DRAWING.load(Ordering::Relaxed) > 0
+}
 
 /// The side of a piece, in pixels.
 pub const TILE: u32 = 256;
@@ -135,6 +146,8 @@ struct Done {
     zoom: f64,
     asked: Vec<(i64, i64)>,
     drawn: Drawn,
+    /// Why the page could not be drawn, if it could not.
+    failed: Option<Error>,
 }
 
 type Queue = Arc<(Mutex<(VecDeque<Job>, bool)>, Condvar)>;
@@ -220,6 +233,7 @@ impl Pool {
     fn send(&self, job: Job, first: bool) {
         let (lock, ready) = &*self.queue;
         if let Ok(mut queue) = lock.lock() {
+            DRAWING.fetch_add(1, Ordering::Relaxed);
             if first {
                 queue.0.push_front(job);
             } else {
@@ -234,6 +248,7 @@ impl Drop for Pool {
     fn drop(&mut self) {
         let (lock, ready) = &*self.queue;
         if let Ok(mut queue) = lock.lock() {
+            DRAWING.fetch_sub(queue.0.len(), Ordering::Relaxed);
             queue.0.clear();
             queue.1 = true;
         }
@@ -258,12 +273,14 @@ fn next(queue: &Queue) -> Option<Job> {
 
 /// A job given up: nothing drawn.
 fn nothing(job: Job) -> Done {
+    DRAWING.fetch_sub(1, Ordering::Relaxed);
     Done {
         key: job.key,
         level: job.level,
         zoom: job.view.zoom,
         drawn: Vec::new(),
         asked: job.pieces,
+        failed: Some(Error::Invalid),
     }
 }
 
@@ -285,12 +302,18 @@ fn work(job: Job, focus: &Mutex<Focus>, renderer: &mut Renderer<'_>) -> Done {
             .filter(|&at| focus.wants(job.key, job.level, at))
             .collect(),
     };
+    let (drawn, failed) = match draw_pieces(job.view, &wanted, |v| renderer.render_clear(v)) {
+        Ok(drawn) => (drawn, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    DRAWING.fetch_sub(1, Ordering::Relaxed);
     Done {
         key: job.key,
         level: job.level,
         zoom: job.view.zoom,
-        drawn: draw_pieces(job.view, &wanted, |v| renderer.render_clear(v)).unwrap_or_default(),
+        drawn,
         asked: job.pieces,
+        failed,
     }
 }
 
@@ -411,6 +434,8 @@ pub struct Tiles {
     pending: usize,
     /// Which pages show pictures.
     pictures: HashMap<PageKey, bool>,
+    /// Pages that could not be drawn, and why.
+    failed: HashMap<PageKey, Error>,
 }
 
 impl Default for Tiles {
@@ -427,6 +452,7 @@ impl Default for Tiles {
             prefetched: false,
             pending: 0,
             pictures: HashMap::new(),
+            failed: HashMap::new(),
         }
     }
 }
@@ -454,6 +480,10 @@ impl Tiles {
             if !current {
                 continue;
             }
+            if let Some(e) = done.failed {
+                // Not asked again: it would fail again.
+                self.failed.insert(done.key, e);
+            }
             for (at, bitmap) in done.drawn {
                 self.kept.insert(
                     id(done.key, done.level, at),
@@ -466,6 +496,12 @@ impl Tiles {
             }
         }
         any
+    }
+
+    /// Why the page shown could not be drawn, if it could not.
+    #[must_use]
+    pub fn failed(&self) -> Option<&Error> {
+        self.target.and_then(|(key, _)| self.failed.get(&key))
     }
 
     /// Whether drawing is under way.
@@ -506,6 +542,9 @@ impl Tiles {
         want: Want,
         first: bool,
     ) {
+        if self.failed.contains_key(&key) {
+            return;
+        }
         let pieces: Vec<(i64, i64)> = pieces
             .into_iter()
             .filter(|&at| {
@@ -571,11 +610,8 @@ impl Tiles {
     }
 
     /// What shows of `view` of `document`, whose page as seen is `size`
-    /// points large; `which` says which drawing and version it is. Only
-    /// the first view of a page waits for drawing.
-    ///
-    /// # Errors
-    /// When the first view of a page cannot be drawn.
+    /// points large; `which` says which drawing and version it is.
+    /// Nothing waits for drawing: what is not drawn yet is asked for.
     #[expect(clippy::too_many_lines, reason = "one view, step by step")]
     pub fn layers(
         &mut self,
@@ -583,7 +619,7 @@ impl Tiles {
         view: View,
         size: (f64, f64),
         (generation, version): (usize, u64),
-    ) -> Result<Layers, Error> {
+    ) -> Layers {
         let key = PageKey {
             generation,
             version,
@@ -599,6 +635,8 @@ impl Tiles {
                 self.kept
                     .retain(|id, _| id.page.generation == generation && id.page.version == version);
                 self.pictures
+                    .retain(|k, _| k.generation == generation && k.version == version);
+                self.failed
                     .retain(|k, _| k.generation == generation && k.version == version);
             }
             self.target = Some((key, level));
@@ -633,21 +671,11 @@ impl Tiles {
                 area: [columns.0, rows.0, columns.1, rows.1],
             };
         }
-        let at_level = View { zoom, ..view };
-        let anything = self.kept.keys().any(|id| id.page == key);
-        if !anything {
-            // The first view of a page: drawn now, as small as it is.
-            let draw = |v| opencabinet_pdf::render_clear(document, v);
-            for (at, bitmap) in draw_pieces(at_level, &wanted, draw)? {
-                self.kept.insert(
-                    id(key, level, at),
-                    Kept {
-                        image: image(&bitmap),
-                        rect: rect_of(at, zoom),
-                        used: self.clock,
-                    },
-                );
-            }
+        if !self.kept.keys().any(|id| id.page == key) {
+            // The first view of a page: drawn first of all, away from
+            // the window, which shows the paper meanwhile and answers the
+            // mouse instead of waiting.
+            self.ask(document, key, level, wanted.clone(), Want::InView, true);
         }
         if self.since.elapsed() >= SETTLE {
             self.ask(document, key, level, wanted.clone(), Want::InView, true);
@@ -726,7 +754,7 @@ impl Tiles {
             }
         }
         self.forget();
-        Ok(layers)
+        layers
     }
 
     /// Lets go of the pieces used least, beyond what is kept; never of
@@ -792,9 +820,7 @@ mod tests {
         loop {
             std::thread::sleep(Duration::from_millis(5));
             tiles.take_drawn();
-            let layers = tiles
-                .layers(document, view, (2592.0, 1728.0), (0, 0))
-                .unwrap();
+            let layers = tiles.layers(document, view, (2592.0, 1728.0), (0, 0));
             if (layers.sharp && !tiles.waiting() && !tiles.settling())
                 || start.elapsed().as_secs() > 20
             {
@@ -823,21 +849,20 @@ mod tests {
     }
 
     #[test]
-    fn the_first_view_shows_at_once_and_a_zoom_seen_before_draws_nothing() {
+    fn the_first_view_waits_for_nothing_and_a_zoom_seen_before_draws_nothing() {
         let document = sheet();
         let mut tiles = Tiles::default();
         let near = view(1.0, 400.0, 300.0);
-        let first = tiles
-            .layers(&document, near, (2592.0, 1728.0), (0, 0))
-            .unwrap();
-        assert!(first.sharp, "the first view is drawn at once");
-        rest(&mut tiles, &document, near);
+        // The first view of a page is asked for, first of all, and the
+        // window does not wait for it.
+        let first = tiles.layers(&document, near, (2592.0, 1728.0), (0, 0));
+        assert!(!first.sharp && first.over.is_empty());
+        assert!(tiles.waiting());
+        assert!(rest(&mut tiles, &document, near).sharp);
         // Zooming out: the pieces of before stand in, stretched, and the
         // overview lies under them; nothing at the new zoom yet.
         let far = view(0.5, 200.0, 150.0);
-        let moving = tiles
-            .layers(&document, far, (2592.0, 1728.0), (0, 0))
-            .unwrap();
+        let moving = tiles.layers(&document, far, (2592.0, 1728.0), (0, 0));
         assert!(!moving.sharp);
         assert!(!moving.under.is_empty());
         assert!(!moving.overview.is_empty());
@@ -845,9 +870,7 @@ mod tests {
         assert!(rested.sharp);
         // Back to the zoom of before: all there at once, while the zoom
         // is still settling and nothing is drawn.
-        let back = tiles
-            .layers(&document, near, (2592.0, 1728.0), (0, 0))
-            .unwrap();
+        let back = tiles.layers(&document, near, (2592.0, 1728.0), (0, 0));
         assert!(tiles.settling());
         assert!(back.sharp);
         assert!(back.under.is_empty());
@@ -858,9 +881,7 @@ mod tests {
         let document = Document::open(opencabinet_pdf::sample::scanned(2592.0, 1728.0)).unwrap();
         let mut tiles = Tiles::default();
         let near = view(1.0, 400.0, 300.0);
-        tiles
-            .layers(&document, near, (2592.0, 1728.0), (0, 0))
-            .unwrap();
+        tiles.layers(&document, near, (2592.0, 1728.0), (0, 0));
         // Pieces around the view, over several rows: one job, not one a
         // row, since each pass decodes the whole picture.
         let around = pieces_in([300.0, 200.0, 1300.0, 1000.0], 1.0, (2592.0, 1728.0), 0);
@@ -873,14 +894,25 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_cannot_be_drawn_is_not_asked_for_again() {
+        let document = sheet();
+        let mut tiles = Tiles::default();
+        tiles.layers(&document, view(1.0, 0.0, 0.0), (2592.0, 1728.0), (0, 0));
+        // As a drawing thread reports for a page it cannot draw.
+        tiles.failed.insert(tiles.target.unwrap().0, Error::Invalid);
+        let before = tiles.pending;
+        tiles.layers(&document, view(2.0, 0.0, 0.0), (2592.0, 1728.0), (0, 0));
+        assert_eq!(tiles.pending, before, "nothing more asked");
+        assert!(tiles.failed().is_some());
+    }
+
+    #[test]
     fn another_version_forgets_the_pieces_of_the_last() {
         let document = sheet();
         let mut tiles = Tiles::default();
         let near = view(1.0, 0.0, 0.0);
         rest(&mut tiles, &document, near);
-        let layers = tiles
-            .layers(&document, near, (2592.0, 1728.0), (0, 1))
-            .unwrap();
+        let layers = tiles.layers(&document, near, (2592.0, 1728.0), (0, 1));
         assert!(layers.over.iter().all(|p| p.id.page.version == 1));
         assert!(tiles.kept.keys().all(|id| id.page.version == 1));
     }

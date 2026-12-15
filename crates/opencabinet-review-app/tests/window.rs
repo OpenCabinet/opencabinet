@@ -77,6 +77,14 @@ fn a_drawing_is_opened_marked_up_and_saved() {
     assert_eq!(window.get_thumbnails().row_count(), 2);
     assert_eq!(window.get_window_title(), "A-201.pdf — OpenCabinet Review");
     window.invoke_resized(800.0, 600.0);
+    // The paper shows at once; the page is drawn away from the window,
+    // which does not wait for it.
+    assert!(window.get_page_width() > 2000.0);
+    let start = std::time::Instant::now();
+    while window.get_page_over().row_count() < 6 && start.elapsed().as_secs() < 20 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        slint::platform::update_timers_and_animations();
+    }
     // The whole page fits in 800 × 600: about 768 × 512 pixels, in pieces
     // of 256, 3 across and 2 down, all shown.
     let pieces = window.get_page_over();
