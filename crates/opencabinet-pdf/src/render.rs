@@ -125,6 +125,14 @@ impl Renderer<'_> {
         self.document
     }
 
+    /// As [`render`], keeping what was learned for the next view.
+    ///
+    /// # Errors
+    /// As [`render`].
+    pub fn render(&mut self, view: View) -> Result<Bitmap, Error> {
+        self.draw(view, DESK)
+    }
+
     /// As [`render_clear`], keeping what was learned for the next view.
     ///
     /// # Errors
