@@ -48,4 +48,35 @@ fn main() {
         let views: Vec<View> = (0..5).map(|r| view(r, 1)).collect();
         render_many(&document, &views).unwrap();
     });
+    let start = Instant::now();
+    let snaps = opencabinet_pdf::snaps::Snaps::of(&document, 0).unwrap();
+    println!(
+        "snaps of the page: {} lines in {:.1} ms",
+        snaps.len(),
+        start.elapsed().as_secs_f64() * 1e3
+    );
+    let start = Instant::now();
+    for i in 0..100 {
+        let at =
+            opencabinet_pdf::Point::new(300.0 + f64::from(i) * 7.0, 400.0 + f64::from(i) * 3.0);
+        std::hint::black_box(snaps.nearest(at, 8.0));
+    }
+    println!(
+        "nearest snap, as the mouse moves: {:.3} ms",
+        start.elapsed().as_secs_f64() * 1e3 / 100.0
+    );
+    // Finding a word in a set of 30 sheets, as the find box does.
+    let set = Document::open(opencabinet_pdf::sample::sheets(30, 2592.0, 1728.0, 3000)).unwrap();
+    let start = Instant::now();
+    let found: usize = (0..set.pages().len())
+        .map(|page| {
+            opencabinet_pdf::find::find(&set, page, "A-215")
+                .unwrap()
+                .len()
+        })
+        .sum();
+    println!(
+        "find in 30 sheets: {found} found in {:.1} ms",
+        start.elapsed().as_secs_f64() * 1e3
+    );
 }

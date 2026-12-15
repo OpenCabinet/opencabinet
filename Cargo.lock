@@ -3955,7 +3955,7 @@ dependencies = [
 
 [[package]]
 name = "opencabinet-review-app"
-version = "0.1.0-alpha.1"
+version = "1.0.0-beta.1"
 dependencies = [
  "chrono",
  "i-slint-backend-testing",
@@ -3973,7 +3973,7 @@ dependencies = [
 
 [[package]]
 name = "opencabinet-review-server"
-version = "0.1.0-beta.2"
+version = "1.0.0-beta.1"
 dependencies = [
  "opencabinet-session",
 ]

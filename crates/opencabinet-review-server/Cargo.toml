@@ -4,7 +4,9 @@
 [package]
 name = "opencabinet-review-server"
 description = "OpenCabinet Review's session server: holds live review sessions for people on different networks"
-version.workspace = true
+# The server goes with Review: its version is Review's, and its
+# protocol version must match the Review people use.
+version = "1.0.0-beta.1"
 edition.workspace = true
 rust-version.workspace = true
 # Server services are AGPL (RFC-0004 §7): who runs it for others shares

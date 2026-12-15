@@ -532,8 +532,15 @@ pub(crate) fn stay(
         let never = AtomicBool::new(false);
         let _ = keep_in_step(tls, frames, &link, &never, None);
         let left = link.live.fetch_sub(1, Ordering::SeqCst) - 1;
-        let moved = link.shared.lock().ok().and_then(|s| s.moved_to());
-        if left == 0 && moved.is_none_or(|to| to == via) {
+        // While the session is being handed over, a host that goes away
+        // is the old one: the copy waits for the new host instead of
+        // ending. Otherwise the old host's last guest connection closing
+        // at that moment ended the session for whoever was handing it on.
+        let (moved, handing) = link
+            .shared
+            .lock()
+            .map_or((None, false), |s| (s.moved_to(), s.handing_over()));
+        if left == 0 && !handing && moved.is_none_or(|to| to == via) {
             link.stop();
         }
     });

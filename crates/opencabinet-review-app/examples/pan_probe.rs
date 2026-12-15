@@ -8,7 +8,8 @@
 //! zooming and drawing a markup over the others, frame by frame,
 //! painting the window each time. `OC_PAGE` says
 //! how big the page's part of the window is: `1400x800x1.25` is 1400 by
-//! 800 logical pixels on a screen at 125 %.
+//! 800 logical pixels on a screen at 125 %. `OC_ZOOM` says how many
+//! notches to zoom in first (6).
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -96,8 +97,13 @@ fn main() {
         review.invoke_released(x + 30.0, y + 20.0);
     }
     review.invoke_choose_tool(0);
-    // Close enough to read the drawing, as when reviewing it.
-    for _ in 0..6 {
+    // Close enough to read the drawing, as when reviewing it; `OC_ZOOM`
+    // notches, 6, or 0 to see the whole sheet and every markup on it.
+    let notches: u32 = std::env::var("OC_ZOOM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(6);
+    for _ in 0..notches {
         review.invoke_zoom_in();
     }
     let mut screen = vec![
@@ -143,7 +149,7 @@ fn main() {
         let n = f64::from(frames);
         println!(
             "{name}: work {:.1} ms + paint {:.1} ms a frame, slowest {worst:.1} ms; \
-             sharp {:.0} % of frames, {:.1} % left gray, sharp {settle:.0} ms after stopping; \
+             sharp {:.0} % of frames, {:.1} % not drawn yet, sharp {settle:.0} ms after stopping; \
              drawn {} times, {:.1} Mpx",
             working / n,
             painting / n,
@@ -188,5 +194,14 @@ fn main() {
     });
     review.invoke_released(540.0, 285.0);
     review.invoke_choose_tool(0);
+    // Turning to the next page and back: the window should answer at
+    // once, even while the page is drawn.
+    time("turn the page", 4, &mut |i| {
+        if i % 2 == 0 {
+            review.invoke_next_page();
+        } else {
+            review.invoke_previous_page();
+        }
+    });
     std::fs::remove_dir_all(&dir).ok();
 }

@@ -44,6 +44,8 @@ hand:
 2. When the run finishes, download the `OpenCabinet-Review-…-windows-x64`
    artifact from the run's page and unzip it.
 
+Review's releases are tagged `review-v…` (see `docs/releasing.md`).
+
 ## The SmartScreen warning
 
 The installer is not signed yet, so Windows shows "Windows protected your

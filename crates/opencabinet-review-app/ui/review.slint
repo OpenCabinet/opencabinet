@@ -566,6 +566,10 @@ export component ReviewWindow inherits Window {
     in property <float> view-zoom;
     in property <float> view-x;
     in property <float> view-y;
+    // The page as seen, in points: a sheet of paper is shown there
+    // while its first pieces are drawn.
+    in property <float> page-width;
+    in property <float> page-height;
     in property <[Shape]> shapes;
     in property <[Label]> labels;
     in property <[ToolInfo]> tools;
@@ -1988,6 +1992,15 @@ export component ReviewWindow inherits Window {
                         height: parent.height;
                         accessible-role: image;
                         accessible-label: root.page-label;
+                        // The paper, at once, under the pieces still being
+                        // drawn.
+                        Rectangle {
+                            x: round(-root.view-x) * 1phx;
+                            y: round(-root.view-y) * 1phx;
+                            width: round(root.page-width * root.view-zoom) * 1phx;
+                            height: round(root.page-height * root.view-zoom) * 1phx;
+                            background: white;
+                        }
                         PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-base; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
                         PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-under; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }
                         PageTiles { x: 0; y: 0; width: parent.width; height: parent.height; tiles: root.page-over; zoom: root.view-zoom; view-x: root.view-x; view-y: root.view-y; }

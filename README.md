@@ -6,9 +6,11 @@ SPDX-License-Identifier: CC-BY-SA-4.0
 # OpenCabinet
 
 > [!WARNING]
-> **Pre-alpha.** There is no usable software yet. This repository currently
-> holds the project's foundations: licensing, contribution rules and design
-> decisions. Nothing here is ready for production work.
+> **Beta.** Two programs are in public testing: **OpenCabinet Designer**
+> (cabinets, cut list and bill of materials, 0.1 betas) and **OpenCabinet
+> Review** (reading and marking up PDF drawings, 1.0 betas). Download them
+> from the [releases page](https://github.com/OpenCabinet/opencabinet/releases),
+> and check every size and markup before relying on it.
 
 OpenCabinet is a free, open source and modular suite for designing,
 documenting and manufacturing architectural millwork and cabinetry.

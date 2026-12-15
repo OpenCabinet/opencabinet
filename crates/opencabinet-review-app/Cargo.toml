@@ -4,8 +4,9 @@
 [package]
 name = "opencabinet-review-app"
 description = "OpenCabinet Review, the desktop application for marking up PDF drawings"
-# Review is its own program with its own releases (RFC-0004 §1).
-version = "0.1.0-alpha.1"
+# Review is its own program with its own releases (RFC-0004 §1),
+# tagged review-vX.Y.Z; opencabinet-review-server shares this version.
+version = "1.0.0-beta.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

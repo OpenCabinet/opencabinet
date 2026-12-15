@@ -2,8 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 # Prepares a release when a version tag such as v0.1.0-beta.1 is pushed:
-# builds and tests the Windows installer, builds and checks Review's
-# session server for Linux and Windows, packs the sample kitchen, and
+# builds and tests the Windows installer, packs the sample kitchen, and
 # creates a *draft* GitHub release with them, their SHA-256 checksums and
 # the version's notes from CHANGELOG.md. A maintainer reviews the draft
 # and publishes it by hand (see docs/releasing.md).
@@ -48,13 +47,6 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
-  server:
-    name: Review server
-    needs: version
-    uses: ./.github/workflows/review-server.yml
-    with:
-      version: ${{ needs.version.outputs.version }}
-
   sample:
     name: Sample project
     needs: version
@@ -76,7 +68,7 @@ jobs:
 
   draft:
     name: Draft release
-    needs: [version, installer, server, sample]
+    needs: [version, installer, sample]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
