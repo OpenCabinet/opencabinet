@@ -286,3 +286,114 @@ fn a_session_on_a_server_is_joined_like_any_other() {
     maria.leave();
     server.stop();
 }
+
+#[test]
+fn a_server_keeps_unknown_people_out_and_within_its_limits() {
+    use opencabinet_session::server::{Identity, Server, Settings};
+    use std::io::Read as _;
+    use std::sync::Mutex;
+    let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+    let said = Arc::clone(&lines);
+    let pdf = sample::sheets(1, 2592.0, 1728.0, 2);
+    let settings = Settings {
+        room_key: Some([9; 16]),
+        max_connections: 3,
+        // Room for one drawing, not two.
+        max_memory: u64::try_from(pdf.len() * 3 / 2).unwrap(),
+        log: Arc::new(move |line| said.lock().unwrap().push(line.to_owned())),
+        ..Settings::default()
+    };
+    let server = Server::start_with(
+        (Ipv4Addr::LOCALHOST, 0).into(),
+        "127.0.0.1",
+        &Identity::new().unwrap(),
+        settings,
+    )
+    .unwrap();
+    let address = server.address.to_string();
+    assert!(address.starts_with("ocs2:"));
+
+    // Without the key, no room.
+    let mut keyless = server.address.clone();
+    keyless.key = None;
+    let refused = Participant::start_on_server(
+        &keyless.to_string(),
+        Shared::start("Eve"),
+        pdf.clone(),
+        "Eve",
+    )
+    .unwrap_err();
+    assert!(refused.contains("key"), "{refused}");
+    let mut wrong = server.address.clone();
+    wrong.key = Some([8; 16]);
+    assert!(
+        Participant::start_on_server(&wrong.to_string(), Shared::start("Eve"), pdf.clone(), "Eve")
+            .is_err()
+    );
+    assert_eq!(server.rooms(), 0);
+    assert_eq!(server.bytes(), 0);
+
+    // With it, a room; and no second one past the server's memory.
+    let andres =
+        Participant::start_on_server(&address, Shared::start("Andrés"), pdf.clone(), "Andrés")
+            .unwrap();
+    assert_eq!(server.rooms(), 1);
+    assert!(server.bytes() >= u64::try_from(pdf.len()).unwrap());
+    let full = Participant::start_on_server(&address, Shared::start("Juan"), pdf.clone(), "Juan")
+        .unwrap_err();
+    assert!(full.contains("full"), "{full}");
+    assert_eq!(server.rooms(), 1);
+
+    // A wrong invitation is told so.
+    let invite = andres.invite().unwrap();
+    let mut forged: Invite = invite.parse().unwrap();
+    forged.secret[0] ^= 1;
+    let why = Participant::join(&forged.to_string(), "Eve").unwrap_err();
+    assert!(why.contains("invitation is wrong"), "{why}");
+
+    // Connections past the limit are closed at once: Andrés holds one.
+    let start = Instant::now();
+    while server.connections() != 1 {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{}",
+            server.connections()
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let port = server.address.port;
+    let idle: Vec<_> = (0..2)
+        .map(|_| std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap())
+        .collect();
+    while server.connections() != 3 {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut extra = std::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    extra
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    assert_eq!(extra.read(&mut [0; 8]).unwrap_or(0), 0);
+    drop(idle);
+    while server.connections() != 1 {
+        assert!(start.elapsed() < Duration::from_secs(40));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Someone joins as ever, through the limits.
+    let (maria, got) = Participant::join(&invite, "María").unwrap();
+    assert_eq!(got, pdf);
+    andres.leave();
+    maria.leave();
+    server.stop();
+    let lines = lines.lock().unwrap().join("\n");
+    assert!(lines.contains(": started,"), "{lines}");
+    assert!(
+        lines.contains("refused: This server asks for its key"),
+        "{lines}"
+    );
+    assert!(lines.contains("refused, already 3 connections"), "{lines}");
+    // The log never gives a room's secret away.
+    let secret = invite.split(':').nth(3).unwrap();
+    assert!(!lines.contains(secret));
+}
