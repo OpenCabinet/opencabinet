@@ -38,7 +38,9 @@ use hayro::hayro_interpret::util::TransformExt;
 use hayro::hayro_syntax::Pdf;
 
 pub use flatten::{flatten, overlay};
-pub use render::{Bitmap, View, render, render_clear, render_many};
+pub use render::{
+    Bitmap, Renderer, View, render, render_clear, render_many, shows_pictures, with_renderer,
+};
 
 /// A point, in whichever space the context says.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -229,6 +231,13 @@ impl Document {
     #[must_use]
     pub fn pages(&self) -> &[Page] {
         &self.pages
+    }
+
+    /// Whether `other` is this very document, opened once and shared,
+    /// not only one with the same bytes.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.bytes, &other.bytes)
     }
 
     pub(crate) fn shared_bytes(&self) -> Arc<Vec<u8>> {

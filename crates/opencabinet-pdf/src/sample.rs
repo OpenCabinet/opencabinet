@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use lopdf::{Object, dictionary};
+use lopdf::{Object, Stream, dictionary};
 
 /// A PDF of one blank page `width × height` points.
 #[must_use]
@@ -104,6 +104,50 @@ pub fn sheets(pages: usize, width: f64, height: f64, lines: usize) -> Vec<u8> {
     );
     pdf.extend_from_slice(table.as_bytes());
     pdf
+}
+
+/// A sheet `width × height` points large that shows only a picture, a
+/// checker of 2 × 2 grays stretched over it, inside a form, as scanned
+/// sheets often are.
+#[must_use]
+pub fn scanned(width: f64, height: f64) -> Vec<u8> {
+    let mut pdf = lopdf::Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let picture = pdf.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 2, "Height" => 2,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+        },
+        vec![0, 255, 255, 0],
+    ));
+    let form = pdf.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form", "BBox" => numbers(&[0.0, 0.0, 1.0, 1.0]),
+            "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => picture } },
+        },
+        b"/Im0 Do".to_vec(),
+    ));
+    let content = pdf.add_object(Stream::new(
+        dictionary! {},
+        format!("q {width:.2} 0 0 {height:.2} 0 0 cm /Fm0 Do Q").into_bytes(),
+    ));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => content,
+        "MediaBox" => numbers(&[0.0, 0.0, width, height]),
+        "Resources" => dictionary! { "XObject" => dictionary! { "Fm0" => form } },
+    });
+    pdf.objects.insert(
+        pages,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1,
+        }),
+    );
+    let catalog = pdf.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    pdf.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    // Written in memory: it cannot fail.
+    let _ = pdf.save_to(&mut bytes);
+    bytes
 }
 
 #[expect(clippy::cast_possible_truncation, reason = "PDF reals")]

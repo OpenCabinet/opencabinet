@@ -150,7 +150,22 @@ fn refresh_tool_sets(window: &ReviewWindow, viewer: &Viewer) {
             }
         })
         .collect();
-    window.set_tool_sets(ModelRc::new(VecModel::from(sets)));
+    let shown = window.get_tool_sets();
+    if let Some(model) = shown.as_any().downcast_ref::<VecModel<ToolSetInfo>>() {
+        // Set by set, keeping each set's own list of tools.
+        sync_rows(model, sets, |model, row, new| match model.row_data(row) {
+            Some(old)
+                if old.name == new.name
+                    && old.collapsed == new.collapsed
+                    && old.current == new.current =>
+            {
+                sync(&old.tools, new.tools.iter().collect(), |_| {});
+            }
+            _ => model.set_row_data(row, new),
+        });
+    } else {
+        window.set_tool_sets(ModelRc::new(VecModel::from(sets)));
+    }
     let (set, tool) = viewer.saved_in_use().map_or((-1, -1), |(s, t)| {
         (
             i32::try_from(s).unwrap_or(-1),
@@ -626,7 +641,9 @@ fn refresh_quantities(window: &ReviewWindow, viewer: &Viewer) {
             detail: detail.into(),
         })
         .collect();
-    window.set_quantities(ModelRc::new(VecModel::from(quantities)));
+    sync(&window.get_quantities(), quantities, |m| {
+        window.set_quantities(m);
+    });
 }
 
 /// The code Slint generates from `ui/review.slint`, which follows Slint's
@@ -1536,18 +1553,25 @@ impl App {
         window.set_hosting(viewer.hosting());
         window.set_invite(viewer.invite().unwrap_or_default().into());
         let others: Vec<SharedString> = viewer.others().into_iter().map(Into::into).collect();
-        window.set_others(strings(&others));
+        sync(&window.get_others(), others, |m| {
+            window.set_others(m);
+        });
         window.set_session_state(viewer.session_state().into());
-        let items = |lines: Vec<String>| {
-            let items: Vec<StandardListViewItem> = lines
+        let items = |lines: Vec<String>| -> Vec<StandardListViewItem> {
+            lines
                 .iter()
                 .map(|l| StandardListViewItem::from(l.as_str()))
-                .collect();
-            ModelRc::new(VecModel::from(items))
+                .collect()
         };
-        window.set_people(items(viewer.people()));
-        window.set_activity(items(viewer.activity()));
-        window.set_chat(items(viewer.chat()));
+        sync(&window.get_people(), items(viewer.people()), |m| {
+            window.set_people(m);
+        });
+        sync(&window.get_activity(), items(viewer.activity()), |m| {
+            window.set_activity(m);
+        });
+        sync(&window.get_chat(), items(viewer.chat()), |m| {
+            window.set_chat(m);
+        });
         window.set_firewall_advice(viewer.firewall_advice().into());
         window.set_firewall_blocks(viewer.firewall_blocks());
     }
@@ -2112,7 +2136,9 @@ impl App {
                 }
             }
         } else {
-            window.set_editor_lines(ModelRc::new(VecModel::from(lines)));
+            sync(&window.get_editor_lines(), lines, |m| {
+                window.set_editor_lines(m);
+            });
         }
         let align = stamps::Align::ALL.iter().position(|a| *a == design.align);
         let border = stamps::Border::ALL.iter().position(|b| *b == design.border);
@@ -2183,7 +2209,9 @@ impl App {
                 }
             })
             .collect();
-        window.set_sheets(ModelRc::new(VecModel::from(sheets)));
+        sync(&window.get_sheets(), sheets, |m| {
+            window.set_sheets(m);
+        });
         window.set_set_name(set.name.as_str().into());
     }
 
@@ -2202,7 +2230,9 @@ impl App {
                 }
             })
             .collect();
-        window.set_tabs(ModelRc::new(VecModel::from(tabs)));
+        sync(&window.get_tabs(), tabs, |m| {
+            window.set_tabs(m);
+        });
         window.set_active_tab(i32::try_from(self.active.get()).unwrap_or(0));
         let recent: Vec<SharedString> = self
             .recent
@@ -2210,7 +2240,9 @@ impl App {
             .iter()
             .map(|p| p.to_string_lossy().as_ref().into())
             .collect();
-        window.set_recent(strings(&recent));
+        sync(&window.get_recent(), recent, |m| {
+            window.set_recent(m);
+        });
     }
 
     /// Shows the viewer's state in the window.
@@ -2232,10 +2264,14 @@ impl App {
         let marks: Vec<bool> = (0..count.min(MAX_THUMBNAILS))
             .map(|p| chosen.len() > 1 && chosen.contains(&p))
             .collect();
-        window.set_pages_chosen(ModelRc::new(VecModel::from(marks)));
+        sync(&window.get_pages_chosen(), marks, |m| {
+            window.set_pages_chosen(m);
+        });
         window.set_pages_label(viewer.pages_label().into());
         let names: Vec<SharedString> = viewer.page_names().into_iter().map(Into::into).collect();
-        window.set_page_names(strings(&names));
+        sync(&window.get_page_names(), names, |m| {
+            window.set_page_names(m);
+        });
         window.set_can_change_pages(viewer.can_change_pages());
         window.set_found_label(viewer.found_label().into());
         window.set_comparing(viewer.compared().is_some());
@@ -2251,7 +2287,9 @@ impl App {
                 changed: to.is_some(),
             })
             .collect();
-        window.set_capture_colors(ModelRc::new(VecModel::from(colors)));
+        sync(&window.get_capture_colors(), colors, |m| {
+            window.set_capture_colors(m);
+        });
         window.set_capture_selected(viewer.capture_selected());
         refresh_quantities(&window, &viewer);
         window.set_scale_label(viewer.scale_label().into());
@@ -2278,36 +2316,13 @@ impl App {
         window.set_fill_shapes(viewer.fill());
         window.set_stamp(i32::try_from(viewer.stamp()).unwrap_or(0));
         let stamps: Vec<SharedString> = viewer.stamp_names().into_iter().map(Into::into).collect();
-        window.set_stamps(strings(&stamps));
+        sync(&window.get_stamps(), stamps, |m| {
+            window.set_stamps(m);
+        });
         window.set_built_in_stamps(i32::try_from(Viewer::built_in_stamps()).unwrap_or(0));
         window.set_stamping(viewer.tool() == Tool::Draw(Kind::Stamp));
         refresh_tool_sets(&window, &viewer);
-        let selected = viewer.selected();
-        window.set_has_selection(selected.is_some());
-        window.set_selected_count(i32::try_from(viewer.selected_count()).unwrap_or(i32::MAX));
-        let replies: Vec<ReplyInfo> = viewer
-            .replies()
-            .into_iter()
-            .map(|(header, text, mine)| ReplyInfo {
-                header: header.into(),
-                text: text.into(),
-                mine,
-            })
-            .collect();
-        window.set_replies(ModelRc::new(VecModel::from(replies)));
-        window.set_selected_text(selected.map(|m| m.text.as_str()).unwrap_or_default().into());
-        window.set_selected_subject(
-            selected
-                .map(opencabinet_review::Markup::subject)
-                .unwrap_or_default()
-                .into(),
-        );
-        window.set_selected_status(
-            selected
-                .and_then(|m| Status::ALL.iter().position(|&s| s == m.status))
-                .and_then(|i| i32::try_from(i).ok())
-                .unwrap_or(0),
-        );
+        refresh_selection(&window, &viewer);
         drop(viewer);
         self.refresh_session();
         self.refresh_list();
@@ -2321,18 +2336,39 @@ impl App {
             return;
         };
         let viewer = self.viewer.borrow();
-        let rows: Vec<ModelRc<StandardListViewItem>> = viewer
-            .rows()
-            .into_iter()
-            .map(|row| {
-                let cells: Vec<StandardListViewItem> = row
-                    .iter()
-                    .map(|cell| StandardListViewItem::from(cell.as_str()))
-                    .collect();
-                ModelRc::new(VecModel::from(cells))
-            })
-            .collect();
-        window.set_rows(ModelRc::new(VecModel::from(rows)));
+        let cells = |row: [String; 7]| -> Vec<StandardListViewItem> {
+            row.iter()
+                .map(|cell| StandardListViewItem::from(cell.as_str()))
+                .collect()
+        };
+        let rows: Vec<Vec<StandardListViewItem>> = viewer.rows().into_iter().map(cells).collect();
+        let shown = window.get_rows();
+        if let Some(model) = shown
+            .as_any()
+            .downcast_ref::<VecModel<ModelRc<StandardListViewItem>>>()
+        {
+            // Row by row, cell by cell: a long list is not built again
+            // each time a markup changes.
+            let rows: Vec<ModelRc<StandardListViewItem>> = rows
+                .into_iter()
+                .map(|row| ModelRc::new(VecModel::from(row)))
+                .collect();
+            sync_rows(model, rows, |model, row, new| {
+                let cells: Vec<StandardListViewItem> = new.iter().collect();
+                match model.row_data(row) {
+                    Some(old) if old.row_count() == cells.len() => {
+                        sync(&old, cells, |_| {});
+                    }
+                    _ => model.set_row_data(row, new),
+                }
+            });
+        } else {
+            let rows: Vec<ModelRc<StandardListViewItem>> = rows
+                .into_iter()
+                .map(|row| ModelRc::new(VecModel::from(row)))
+                .collect();
+            window.set_rows(ModelRc::new(VecModel::from(rows)));
+        }
         window.set_list_label(viewer.list_label().into());
         window.set_selected_row(
             viewer
@@ -2474,10 +2510,46 @@ impl App {
                 bold: l.bold,
             })
             .collect();
-        window.set_shapes(ModelRc::new(VecModel::from(shapes)));
-        window.set_labels(ModelRc::new(VecModel::from(labels)));
+        sync(&window.get_shapes(), shapes, |m| {
+            window.set_shapes(m);
+        });
+        sync(&window.get_labels(), labels, |m| {
+            window.set_labels(m);
+        });
         window.set_window_title(self.viewer.borrow().title().into());
     }
+}
+
+/// Shows the markup selected: how many, its words, status and replies.
+fn refresh_selection(window: &ReviewWindow, viewer: &Viewer) {
+    let selected = viewer.selected();
+    window.set_has_selection(selected.is_some());
+    window.set_selected_count(i32::try_from(viewer.selected_count()).unwrap_or(i32::MAX));
+    let replies: Vec<ReplyInfo> = viewer
+        .replies()
+        .into_iter()
+        .map(|(header, text, mine)| ReplyInfo {
+            header: header.into(),
+            text: text.into(),
+            mine,
+        })
+        .collect();
+    sync(&window.get_replies(), replies, |m| {
+        window.set_replies(m);
+    });
+    window.set_selected_text(selected.map(|m| m.text.as_str()).unwrap_or_default().into());
+    window.set_selected_subject(
+        selected
+            .map(opencabinet_review::Markup::subject)
+            .unwrap_or_default()
+            .into(),
+    );
+    window.set_selected_status(
+        selected
+            .and_then(|m| Status::ALL.iter().position(|&s| s == m.status))
+            .and_then(|i| i32::try_from(i).ok())
+            .unwrap_or(0),
+    );
 }
 
 #[expect(
@@ -2492,4 +2564,79 @@ fn color([r, g, b]: [f64; 3]) -> Color {
 
 fn strings(items: &[SharedString]) -> ModelRc<SharedString> {
     ModelRc::new(VecModel::from(items.to_vec()))
+}
+
+/// Brings the window's list `shown` up to `items`, changing only the rows
+/// that differ, so that the window keeps what it built for the others; a
+/// list it does not hold yet is handed over whole with `set`.
+///
+/// Handing over a new list each time makes the window build every row
+/// again, which costs more than anything else when the mouse moves.
+fn sync<T: Clone + PartialEq + 'static>(
+    shown: &ModelRc<T>,
+    items: Vec<T>,
+    set: impl FnOnce(ModelRc<T>),
+) {
+    let Some(model) = shown.as_any().downcast_ref::<VecModel<T>>() else {
+        set(ModelRc::new(VecModel::from(items)));
+        return;
+    };
+    sync_rows(model, items, |model, row, item| {
+        if model.row_data(row).as_ref() != Some(&item) {
+            model.set_row_data(row, item);
+        }
+    });
+}
+
+/// Brings `model` up to `items`: `update` for the rows both have, then
+/// the rows added or taken off at the end.
+fn sync_rows<T: Clone + 'static>(
+    model: &VecModel<T>,
+    items: Vec<T>,
+    mut update: impl FnMut(&VecModel<T>, usize, T),
+) {
+    let (had, wanted) = (model.row_count(), items.len());
+    if had == 0 || wanted == 0 {
+        model.set_vec(items);
+        return;
+    }
+    let mut items = items.into_iter();
+    for (row, item) in items.by_ref().take(had).enumerate() {
+        update(model, row, item);
+    }
+    for item in items {
+        model.push(item);
+    }
+    for row in (wanted..had).rev() {
+        model.remove(row);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rows(model: &ModelRc<i32>) -> Vec<i32> {
+        model.iter().collect()
+    }
+
+    #[test]
+    fn a_list_shown_is_changed_row_by_row_not_handed_over_again() {
+        let shown: ModelRc<i32> = ModelRc::new(VecModel::from(vec![1, 2, 3]));
+        let mut handed = None;
+        for items in [
+            vec![1, 5, 3],
+            vec![1, 5, 3, 4, 6],
+            vec![7],
+            vec![],
+            vec![2, 2],
+        ] {
+            sync(&shown, items.clone(), |m| handed = Some(m));
+            assert_eq!(rows(&shown), items);
+        }
+        assert!(handed.is_none(), "the window keeps its own list");
+        // No list yet: one is handed over.
+        sync(&ModelRc::default(), vec![3], |m| handed = Some(m));
+        assert_eq!(rows(&handed.unwrap()), [3]);
+    }
 }
